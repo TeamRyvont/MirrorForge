@@ -117,6 +117,9 @@ debug = "line-tables-only"
 [profile.dev.package.craft-anything-js]
 opt-level = 1
 
+[profile.dev.package.craft-anything-evidence]
+opt-level = 1
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
