@@ -302,7 +302,13 @@ pub fn bzip2_streams(input: &[u8], max_out: u64) -> Result<(Vec<u8>, Vec<usize>)
     loop {
         let left = cap.saturating_sub(out.len());
         let stream = bzip2_stream_starts(rest).take(BZIP2_STREAM_TRIES).find_map(|at| {
-            let part = read_capped(bzip2_rs::DecoderReader::new(rest.get(..at)?), left);
+            let before = rest.get(..at)?;
+            // The decoder ignores what follows a stream, so a header only joins on where the
+            // stream before it actually ended: separate streams with other data between stay apart.
+            if !ends_a_bzip2_stream(before) {
+                return None;
+            }
+            let part = read_capped(bzip2_rs::DecoderReader::new(before), left);
             // A size-limit stop is the answer; a header inside compressed data just doesn't decode.
             if part == Err(DecompressError::TooLarge) { Some((at, part)) } else { part.ok().map(|p| (at, Ok(p))) }
         });
@@ -315,6 +321,15 @@ pub fn bzip2_streams(input: &[u8], max_out: u64) -> Result<(Vec<u8>, Vec<usize>)
         rest = rest.get(at..).unwrap_or_default();
         starts.push(input.len() - rest.len());
     }
+}
+
+/// `data` ends where a bzip2 stream does: its end-of-stream marker and combined CRC, then up to 7
+/// zero bits of padding to the byte.
+fn ends_a_bzip2_stream(data: &[u8]) -> bool {
+    const END: u128 = 0x1772_4538_5090;
+    let Some(tail) = data.len().checked_sub(11).and_then(|from| data.get(from..)) else { return false };
+    let bits = tail.iter().fold(0u128, |v, &b| (v << 8) | u128::from(b));
+    (0..8).any(|pad| bits & ((1 << pad) - 1) == 0 && (bits >> (pad + 32)) & 0xFFFF_FFFF_FFFF == END)
 }
 
 /// Where another bzip2 stream may start after the first byte: `BZh`, a level digit, then a block's
@@ -597,6 +612,11 @@ mod tests {
         fake.splice(mid..mid, b"BZh91AY&SY".iter().copied());
         assert!(bzip2(&fake, 1 << 20).is_err(), "a damaged stream is still damaged");
         assert_eq!(bzip2(&[fx::BZIP2_FIXTURE, &second].concat(), 1 << 20).unwrap(), [fx::BZIP2_PLAIN, b"second stream\n"].concat());
+        // Two streams with other data between them are separate regions, not one stream.
+        let apart = [first.clone(), vec![0; 16], second.clone()].concat();
+        assert_eq!(bzip2_streams(&apart, 1 << 20).unwrap(), (b"first stream\n".to_vec(), vec![]));
+        let adjacent = [first.clone(), second.clone()].concat();
+        assert_eq!(bzip2_streams(&adjacent, 1 << 20).unwrap(), (b"first stream\nsecond stream\n".to_vec(), vec![first.len()]));
     }
 
     #[test]
