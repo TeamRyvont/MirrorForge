@@ -280,14 +280,10 @@ pub(crate) fn lzma_zip(input: &[u8], expected_size: u64, has_end_marker: bool, m
     }
 }
 
-/// Most places a following stream's header is tried at before the rest is read as one stream: a
-/// real boundary is the first header after a stream, so only hostile input needs more.
-const BZIP2_STREAM_TRIES: usize = 8;
-
 /// Decompress every concatenated bzip2 stream (pbzip2 writes one per chunk, and `bzip2 -d` reads
 /// them all), producing at most `max_out` bytes in total. The decoder stops at the end of the first
-/// stream without saying where it ended; a stream ends on a byte, and the next begins with its
-/// header, so each stream is the input up to the next header that decodes whole.
+/// stream without saying where that was, so the end is found from the stream itself, and the next
+/// stream is read only if its header starts right there.
 pub fn bzip2(input: &[u8], max_out: u64) -> Result<Vec<u8>, DecompressError> {
     bzip2_streams(input, max_out).map(|(out, _)| out)
 }
@@ -301,46 +297,44 @@ pub fn bzip2_streams(input: &[u8], max_out: u64) -> Result<(Vec<u8>, Vec<usize>)
     let mut rest = input;
     loop {
         let left = cap.saturating_sub(out.len());
-        let stream = bzip2_stream_starts(rest).take(BZIP2_STREAM_TRIES).find_map(|at| {
-            let before = rest.get(..at)?;
-            // The decoder ignores what follows a stream, so a header only joins on where the
-            // stream before it actually ended: separate streams with other data between stay apart.
-            if !ends_a_bzip2_stream(before) {
-                return None;
-            }
-            let part = read_capped(bzip2_rs::DecoderReader::new(before), left);
-            // A size-limit stop is the answer; a header inside compressed data just doesn't decode.
-            if part == Err(DecompressError::TooLarge) { Some((at, part)) } else { part.ok().map(|p| (at, Ok(p))) }
-        });
-        let Some((at, part)) = stream else {
+        // Separate streams with other data between them stay apart: only an adjacent header joins.
+        let end = bzip2_stream_end(rest).filter(|&end| rest.get(end..).is_some_and(is_bzip2_header));
+        let Some(end) = end else {
             // The last stream (or the only one): anything after its end is left alone, as before.
             out.extend(read_capped(bzip2_rs::DecoderReader::new(rest), left)?);
             return Ok((out, starts));
         };
-        out.extend(part?);
-        rest = rest.get(at..).unwrap_or_default();
+        out.extend(read_capped(bzip2_rs::DecoderReader::new(rest.get(..end).unwrap_or_default()), left)?);
+        rest = rest.get(end..).unwrap_or_default();
         starts.push(input.len() - rest.len());
     }
 }
 
-/// `data` ends where a bzip2 stream does: its end-of-stream marker and combined CRC, then up to 7
-/// zero bits of padding to the byte.
-fn ends_a_bzip2_stream(data: &[u8]) -> bool {
-    const END: u128 = 0x1772_4538_5090;
-    let Some(tail) = data.len().checked_sub(11).and_then(|from| data.get(from..)) else { return false };
-    let bits = tail.iter().fold(0u128, |v, &b| (v << 8) | u128::from(b));
-    (0..8).any(|pad| bits & ((1 << pad) - 1) == 0 && (bits >> (pad + 32)) & 0xFFFF_FFFF_FFFF == END)
+/// Where the bzip2 stream at the start of `stream` ends, as the decoder reads it: after its first
+/// end-of-stream marker (48 bits, at any bit offset), the 32-bit combined CRC, and padding to the
+/// byte. A marker-shaped run inside block data only makes this too early, which keeps a following
+/// stream apart rather than joining one that isn't adjacent.
+fn bzip2_stream_end(stream: &[u8]) -> Option<usize> {
+    const END: u64 = 0x1772_4538_5090;
+    let mut window = 0u64;
+    for (i, &byte) in stream.iter().enumerate().skip(4) {
+        for bit in (0..8).rev() {
+            window = (window << 1) | u64::from((byte >> bit) & 1);
+            if window & 0xFFFF_FFFF_FFFF == END {
+                let end = (i * 8 + 8 - bit + 32).div_ceil(8);
+                return (end <= stream.len()).then_some(end);
+            }
+        }
+    }
+    None
 }
 
-/// Where another bzip2 stream may start after the first byte: `BZh`, a level digit, then a block's
-/// or the end-of-stream marker (an empty stream).
-fn bzip2_stream_starts(input: &[u8]) -> impl Iterator<Item = usize> + '_ {
+/// `data` starts with a bzip2 header: `BZh`, a level digit, then a block's or the end-of-stream
+/// marker (an empty stream).
+fn is_bzip2_header(data: &[u8]) -> bool {
     const BLOCK: [u8; 6] = [0x31, 0x41, 0x59, 0x26, 0x53, 0x59];
     const END: [u8; 6] = [0x17, 0x72, 0x45, 0x38, 0x50, 0x90];
-    input.windows(10).enumerate().skip(1).filter_map(|(at, w)| {
-        let (head, marker) = w.split_at(4);
-        (head.starts_with(b"BZh") && (b'1'..=b'9').contains(&head[3]) && (marker == BLOCK || marker == END)).then_some(at)
-    })
+    data.len() >= 10 && data.starts_with(b"BZh") && (b'1'..=b'9').contains(&data[3]) && (data[4..10] == BLOCK || data[4..10] == END)
 }
 
 /// Decompress a Zstandard stream, producing at most `max_out` bytes.
@@ -615,6 +609,10 @@ mod tests {
         // Two streams with other data between them are separate regions, not one stream.
         let apart = [first.clone(), vec![0; 16], second.clone()].concat();
         assert_eq!(bzip2_streams(&apart, 1 << 20).unwrap(), (b"first stream\n".to_vec(), vec![]));
+        // Data between them that ends like a stream (a copy of one's last bytes) is not a stream end.
+        let tail = first[first.len() - 11..].to_vec();
+        let lookalike = [first.clone(), tail, second.clone()].concat();
+        assert_eq!(bzip2_streams(&lookalike, 1 << 20).unwrap(), (b"first stream\n".to_vec(), vec![]));
         let adjacent = [first.clone(), second.clone()].concat();
         assert_eq!(bzip2_streams(&adjacent, 1 << 20).unwrap(), (b"first stream\nsecond stream\n".to_vec(), vec![first.len()]));
     }
