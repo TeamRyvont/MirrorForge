@@ -101,15 +101,16 @@ fn xz_unsupported(stream: &[u8]) -> Option<&'static str> {
     if stream.get(..6)? != [0xfd, b'7', b'z', b'X', b'Z', 0] || !crc_ok(stream.get(6..8)?, stream.get(8..12)?) {
         return None;
     }
-    if stream.get(7)? & 0x0f == 0x0a {
-        return Some("a SHA-256 integrity check");
-    }
     // Block header: size byte ((n + 1) * 4 bytes in all, CRC32 last), flags (filter count and
     // optional sizes), sizes, then filter flags.
     let header = stream.get(12..12 + (usize::from(*stream.get(12)?) + 1) * 4)?;
     let (body, crc) = header.split_at(header.len() - 4);
     if header[0] == 0 || !crc_ok(body, crc) {
         return None;
+    }
+    // The check covers blocks only: a stream with none failed for another reason.
+    if stream.get(7)? & 0x0f == 0x0a {
+        return Some("a SHA-256 integrity check");
     }
     let flags = *body.get(1)?;
     let mut rest = body.get(2..)?;
@@ -512,6 +513,11 @@ mod tests {
         // An empty SHA-256 stream followed by other bytes still gives its (empty) output.
         let empty = [&unhex(XZ_SHA256_EMPTY)[..], b"junk"].concat();
         assert_eq!(xz_single(&empty, 1 << 20), Ok(Vec::new()));
+        // A damaged empty SHA-256 stream has no block to check: it's damaged, not unsupported.
+        let mut footer = unhex(XZ_SHA256_EMPTY);
+        *footer.last_mut().unwrap() ^= 0xff;
+        assert_eq!(xz(&footer, 1 << 20), Err(DecompressError::Corrupt));
+        assert_eq!(xz_single(&footer, 1 << 20), Err(DecompressError::Corrupt));
     }
 
     #[test]
