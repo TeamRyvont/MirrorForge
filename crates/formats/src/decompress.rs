@@ -297,31 +297,75 @@ pub fn bzip2_streams(input: &[u8], max_out: u64) -> Result<(Vec<u8>, Vec<usize>)
     let mut rest = input;
     loop {
         let left = cap.saturating_sub(out.len());
-        // Separate streams with other data between them stay apart: only an adjacent header joins.
-        let end = bzip2_stream_end(rest).filter(|&end| rest.get(end..).is_some_and(is_bzip2_header));
-        let Some(end) = end else {
-            // The last stream (or the only one): anything after its end is left alone, as before.
-            out.extend(read_capped(bzip2_rs::DecoderReader::new(rest), left)?);
-            return Ok((out, starts));
+        // DecoderReader buffers ahead without exposing how many compressed bytes it consumed.
+        // Look for the trailer only in bytes requested by the decoder. Stop supplying input at
+        // that boundary so the decoder itself verifies it before we join another member.
+        let mut reader = Bzip2Member { stream: rest, pos: 0, end: None };
+        let decoded = read_capped(bzip2_rs::DecoderReader::new(&mut reader), left);
+        let (member, end) = match decoded {
+            Ok(member) => (member, reader.end.ok_or(DecompressError::Corrupt)?),
+            Err(DecompressError::Corrupt) if reader.end.is_some_and(|end| end < rest.len()) => {
+                // A marker can occur inside compressed block data. If an unrestricted decode
+                // succeeds, locate its shortest complete prefix within the bytes it requested.
+                let mut unread = rest;
+                let member = read_capped(bzip2_rs::DecoderReader::new(&mut unread), left)?;
+                let mut lo = reader.pos + 1;
+                let mut hi = rest.len() - unread.len();
+                while lo < hi {
+                    let mid = lo + (hi - lo) / 2;
+                    let mut probe = bzip2_rs::DecoderReader::new(&rest[..mid]);
+                    if io::copy(&mut probe, &mut io::sink()).is_ok() {
+                        hi = mid;
+                    } else {
+                        lo = mid + 1;
+                    }
+                }
+                (member, hi)
+            }
+            Err(e) => return Err(e),
         };
-        out.extend(read_capped(bzip2_rs::DecoderReader::new(rest.get(..end).unwrap_or_default()), left)?);
-        rest = rest.get(end..).unwrap_or_default();
+        out.extend(member);
+        rest = rest.get(end..).ok_or(DecompressError::Corrupt)?;
+        if !is_bzip2_header(rest) {
+            return Ok((out, starts));
+        }
         starts.push(input.len() - rest.len());
     }
 }
 
-/// Where the bzip2 stream at the start of `stream` ends, as the decoder reads it: after its first
-/// end-of-stream marker (48 bits, at any bit offset), the 32-bit combined CRC, and padding to the
-/// byte. A marker-shaped run inside block data only makes this too early, which keeps a following
-/// stream apart rather than joining one that isn't adjacent.
-fn bzip2_stream_end(stream: &[u8]) -> Option<usize> {
+struct Bzip2Member<'a> {
+    stream: &'a [u8],
+    pos: usize,
+    end: Option<usize>,
+}
+
+impl Read for Bzip2Member<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let limit = self.pos.saturating_add(buf.len()).min(self.stream.len());
+        if self.end.is_none() {
+            // A bit-aligned 48-bit marker, CRC and padding occupy at most eleven bytes.
+            let start = self.pos.saturating_sub(10).max(4);
+            if let Some(window) = self.stream.get(start..limit) {
+                self.end = bzip2_trailer_end(window).map(|offset| start + offset);
+            }
+        }
+        let stop = limit.min(self.end.unwrap_or(limit));
+        let n = (&self.stream[self.pos..stop]).read(buf)?;
+        self.pos += n;
+        Ok(n)
+    }
+}
+
+/// Byte after the first complete end marker and its 32-bit combined CRC.
+fn bzip2_trailer_end(stream: &[u8]) -> Option<usize> {
     const END: u64 = 0x1772_4538_5090;
     let mut window = 0u64;
-    for (i, &byte) in stream.iter().enumerate().skip(4) {
+    for (i, &byte) in stream.iter().enumerate() {
         for bit in (0..8).rev() {
             window = (window << 1) | u64::from((byte >> bit) & 1);
-            if window & 0xFFFF_FFFF_FFFF == END {
-                let end = (i * 8 + 8 - bit + 32).div_ceil(8);
+            let bits_read = i * 8 + 8 - bit;
+            if bits_read >= 48 && window & 0xFFFF_FFFF_FFFF == END {
+                let end = (bits_read + 32).div_ceil(8);
                 return (end <= stream.len()).then_some(end);
             }
         }
@@ -615,6 +659,19 @@ mod tests {
         assert_eq!(bzip2_streams(&lookalike, 1 << 20).unwrap(), (b"first stream\n".to_vec(), vec![]));
         let adjacent = [first.clone(), second.clone()].concat();
         assert_eq!(bzip2_streams(&adjacent, 1 << 20).unwrap(), (b"first stream\nsecond stream\n".to_vec(), vec![first.len()]));
+    }
+
+    #[test]
+    fn bzip2_trailer_can_span_input_reads() {
+        let input = [fx::BZIP2_FIXTURE, b"trailing data"].concat();
+        for size in 1..=11 {
+            let mut member = Bzip2Member { stream: &input, pos: 0, end: None };
+            let mut buf = [0; 11];
+            assert_eq!(member.read(&mut buf[..size]).unwrap(), size);
+            assert_eq!(member.end, None);
+            while member.read(&mut buf[..size]).unwrap() > 0 {}
+            assert_eq!(member.pos, fx::BZIP2_FIXTURE.len());
+        }
     }
 
     #[test]
