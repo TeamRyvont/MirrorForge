@@ -17,8 +17,8 @@ pub enum DecompressError {
     Truncated,
     #[error("the output would exceed the size limit")]
     TooLarge,
-    /// A valid stream that uses a feature this reader can't decode (named here).
-    #[error("the stream uses {0}, which this reader can't decode")]
+    /// The inspected header declares a feature the decoder rejected.
+    #[error("the xz header declares {0}, which this reader can't decode")]
     Unsupported(&'static str),
 }
 
@@ -86,17 +86,23 @@ pub fn xz(input: &[u8], max_out: u64) -> Result<Vec<u8>, DecompressError> {
             Ok(()) => {}
             Err(_) if out.exceeded => return Err(DecompressError::TooLarge),
             Err(lzma_rs::error::Error::HeaderTooShort(_)) => return Err(DecompressError::Truncated),
-            Err(_) => return Err(xz_unsupported(stream).map_or(DecompressError::Corrupt, DecompressError::Unsupported)),
+            Err(e) => return Err(xz_decode_error(stream, &e)),
         }
     }
     Ok(out.buf)
 }
 
-/// What a valid xz stream uses that the decoder can't read: a SHA-256 check, or a filter other
-/// than LZMA2 (the BCJ filters xz uses for executables, and delta) in its first block. Read from
-/// the stream and block headers, only once their CRC32s match, so a damaged stream is still called
-/// damaged.
-fn xz_unsupported(stream: &[u8]) -> Option<&'static str> {
+fn xz_decode_error(stream: &[u8], error: &lzma_rs::error::Error) -> DecompressError {
+    match error {
+        lzma_rs::error::Error::IoError(e) if e.kind() == io::ErrorKind::UnexpectedEof => DecompressError::Truncated,
+        lzma_rs::error::Error::XzError(reason) => xz_unsupported(stream, reason).map_or(DecompressError::Corrupt, DecompressError::Unsupported),
+        _ => DecompressError::Corrupt,
+    }
+}
+
+/// lzma-rs reports unsupported checks and filters as unstructured XZ errors.
+/// Confirm the decoder's reason against the stream and first block headers.
+fn xz_unsupported(stream: &[u8], reason: &str) -> Option<&'static str> {
     let crc_ok = |data: &[u8], crc: &[u8]| crc.try_into().ok().map(u32::from_le_bytes) == Some(crate::firmware::crc32(data));
     if stream.get(..6)? != [0xfd, b'7', b'z', b'X', b'Z', 0] || !crc_ok(stream.get(6..8)?, stream.get(8..12)?) {
         return None;
@@ -109,7 +115,7 @@ fn xz_unsupported(stream: &[u8]) -> Option<&'static str> {
         return None;
     }
     // The check covers blocks only: a stream with none failed for another reason.
-    if stream.get(7)? & 0x0f == 0x0a {
+    if reason == "Unsupported SHA-256 checksum (not yet implemented)" && stream.get(7)? & 0x0f == 0x0a {
         return Some("a SHA-256 integrity check");
     }
     let flags = *body.get(1)?;
@@ -136,7 +142,7 @@ fn xz_unsupported(stream: &[u8]) -> Option<&'static str> {
             0x0b => "the RISC-V executable filter",
             _ => return None,
         };
-        return Some(name);
+        return (reason == format!("Unknown filter id {id}")).then_some(name);
     }
     None
 }
@@ -149,21 +155,13 @@ pub(crate) fn xz_single(input: &[u8], max_out: u64) -> Result<Vec<u8>, Decompres
         Ok(()) => Ok(out.buf),
         Err(_) if out.exceeded => Err(DecompressError::TooLarge),
         Err(lzma_rs::error::Error::HeaderTooShort(_)) => Err(DecompressError::Truncated),
-        Err(_) => {
-            // The decoder requires EOF after the first footer. Recheck its consumed prefix as
-            // a complete stream, rather than accepting partial output from a failed decode.
+        Err(lzma_rs::error::Error::XzError(reason)) if reason == "Unexpected data after last XZ block" => {
             let end = usize::try_from(cursor.position()).map_err(|_| DecompressError::Corrupt)?;
-            if end == 0 || end >= input.len() {
-                return Err(xz_unsupported(input).map_or(DecompressError::Corrupt, DecompressError::Unsupported));
-            }
             let prefix = input.get(..end).ok_or(DecompressError::Truncated)?;
             drop(out);
-            // A prefix that isn't a whole stream: the decoder stopped inside it, maybe at a feature it lacks.
-            xz(prefix, max_out).map_err(|e| match (e, xz_unsupported(input)) {
-                (DecompressError::Corrupt | DecompressError::Truncated, Some(feature)) => DecompressError::Unsupported(feature),
-                (e, _) => e,
-            })
+            xz(prefix, max_out)
         }
+        Err(e) => Err(xz_decode_error(input, &e)),
     }
 }
 
@@ -487,16 +485,12 @@ mod tests {
     /// the file damaged; a damaged stream is still damaged.
     #[test]
     fn xz_names_what_it_cant_decode_instead_of_calling_it_damaged() {
-        let mut named = Vec::new();
-        for hex in [XZ_X86, XZ_DELTA, XZ_SHA256] {
+        for (hex, feature) in [(XZ_X86, "the x86 executable filter"), (XZ_DELTA, "the delta filter"), (XZ_SHA256, "a SHA-256 integrity check")] {
             let stream = unhex(hex);
             for result in [xz(&stream, 1 << 20), xz_single(&stream, 1 << 20)] {
-                let Err(DecompressError::Unsupported(what)) = result else { panic!("{result:?}") };
-                named.push(what);
+                assert_eq!(result, Err(DecompressError::Unsupported(feature)));
             }
         }
-        named.dedup();
-        assert_eq!(named.len(), 3, "each stream names its own feature: {named:?}");
         let mut damaged = fx::XZ_FIXTURE.to_vec();
         let mid = damaged.len() / 2;
         damaged[mid] ^= 0xff;
@@ -506,7 +500,9 @@ mod tests {
         flag[7] = 0x0a;
         let mut filter = unhex(XZ_X86);
         filter[14] = 0x05;
-        for bad in [flag, filter] {
+        let mut payload = unhex(XZ_SHA256);
+        payload[24] = 0x03;
+        for bad in [flag, filter, payload] {
             assert_eq!(xz(&bad, 1 << 20), Err(DecompressError::Corrupt));
             assert_eq!(xz_single(&bad, 1 << 20), Err(DecompressError::Corrupt));
         }
