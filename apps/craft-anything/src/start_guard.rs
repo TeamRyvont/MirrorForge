@@ -51,9 +51,17 @@ pub fn last_start(dir: &Path) -> Option<String> {
 /// holds it: when not (a folder that can't be written to, or another start under way), a failure
 /// of this start can't be seen. Best effort otherwise: that only means no fallback.
 pub fn begin(dir: &Path, record: &str) -> bool {
-    let _ = std::fs::create_dir_all(dir);
+    if let Err(e) = std::fs::create_dir_all(dir) {
+        log::warn!("start mark: cannot create {}: {e}", dir.display());
+    }
     // Not truncated: the mark may be locked by a start that is still going.
-    let Ok(mut mark) = OpenOptions::new().write(true).create(true).truncate(false).open(marker(dir)) else { return false };
+    let mut mark = match OpenOptions::new().write(true).create(true).truncate(false).open(marker(dir)) {
+        Ok(mark) => mark,
+        Err(e) => {
+            log::warn!("start mark: cannot open {}: {e}", marker(dir).display());
+            return false;
+        }
+    };
     if mark.try_lock().is_err() {
         return false;
     }
@@ -72,7 +80,11 @@ pub fn release() {
 /// Called once the window is open.
 pub fn opened(dir: &Path) {
     say_opened();
-    let _ = std::fs::remove_file(marker(dir));
+    if let Err(e) = std::fs::remove_file(marker(dir))
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        log::warn!("start mark: cannot remove {}: {e}", marker(dir).display());
+    }
 }
 
 /// Writes [`OPENED`] in this start's mark through the handle it holds, and lets go of it: so a mark
