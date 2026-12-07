@@ -111,7 +111,7 @@ impl Fetch for HttpFetch<'_> {
         let v = match crate::http::get_json(&self.agent, "the model server", url, self.headers, deadline, self.count) {
             Ok(v) => Some(v),
             Err(e) => {
-                log::debug!("Asking {url} failed: {e}");
+                log::debug!("Asking {} failed: {}", crate::detect::shown_address(url), crate::http::loggable(&e.to_string()));
                 None
             }
         };

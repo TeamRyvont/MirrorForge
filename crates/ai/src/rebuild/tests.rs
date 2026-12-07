@@ -5788,3 +5788,59 @@ fn build_detach_and_api_chat_keep_build_investigations_isolated() {
     );
     assert!(journal_text(&ws_b.investigation_dir()).contains("Keep in project B"), "project B chat writes into B's journal");
 }
+
+/// Keeps what the crate logs, so a test can read it.
+struct CapturedLog(Mutex<Vec<String>>);
+
+impl log::Log for CapturedLog {
+    fn enabled(&self, _: &log::Metadata) -> bool {
+        true
+    }
+    fn log(&self, record: &log::Record) {
+        // Only this crate's lines; the HTTP library's own trace output is not ours to change.
+        if record.target().starts_with("craft_anything_ai") {
+            self.0.lock().unwrap().push(format!("{}", record.args()));
+        }
+    }
+    fn flush(&self) {}
+}
+
+/// A site or model address with a password and a key in it never reaches the log, nor does an error
+/// that repeats it: not in the warning for a site that wouldn't open again (the real reopen step of a
+/// deep study), nor in the debug line for a model server that didn't answer.
+#[test]
+fn logs_leave_out_the_credentials_in_an_address() {
+    static LOG: CapturedLog = CapturedLog(Mutex::new(Vec::new()));
+    // No other test in this crate's unit-test binary sets a logger; if one did, the lines below would
+    // be missing and the "the failed reopen is logged" and "the failed ask is logged" checks would fail,
+    // not pass by accident.
+    let _ = log::set_logger(&LOG);
+    log::set_max_level(log::LevelFilter::Trace);
+    let url = "http://alice:hunter2pass@127.0.0.1:1/v1?api_key=sk-fake-4242#frag";
+    let secrets = ["hunter2pass", "sk-fake-4242", "alice", "api_key"];
+
+    let d = tempfile::tempdir().unwrap();
+    let mut ws = Workspace::create(d.path(), "x", "Copy this site", TargetRef::None).unwrap();
+    let mut w = notes_worker(&ws, &bare_run(&ws));
+    let _ = w.how_it_works(&mut ws, url);
+    let warned = LOG.0.lock().unwrap().join("\n");
+    assert!(warned.contains("Opening http://127.0.0.1:1/v1 again failed"), "the failed reopen is logged: {warned}");
+    for secret in secrets {
+        assert!(!warned.contains(secret), "the warning repeats {secret}: {warned}");
+    }
+
+    // An error that repeats the address (the tools' own errors don't in this test's setup) is cleaned too.
+    let repeated = crate::http::loggable(&format!("could not reach {url}: refused (token=sk-fake-4242)"));
+    for secret in secrets {
+        assert!(!repeated.contains(secret), "the error text repeats {secret}: {repeated}");
+    }
+
+    LOG.0.lock().unwrap().clear();
+    let server = crate::window::Server { base: url, model: "m" };
+    crate::window::read_from_server(&server, &[], true, None);
+    let debug = LOG.0.lock().unwrap().join("\n");
+    assert!(debug.contains("Asking http://127.0.0.1:1/v1 failed"), "the failed ask is logged: {debug}");
+    for secret in secrets {
+        assert!(!debug.contains(secret), "the debug line repeats {secret}: {debug}");
+    }
+}

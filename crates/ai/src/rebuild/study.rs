@@ -191,11 +191,11 @@ impl Worker {
     /// Deep mode: how the site works, not only how it looks, into capture/how-it-works.md: what its
     /// JavaScript is made of (with readable sources where its maps allow) and ten seconds of what the
     /// start page does (requests, console, WebSocket messages). A part that fails is said, not fatal.
-    fn how_it_works(&mut self, ws: &mut Workspace, url: &str) -> Result<(), ToolError> {
+    pub(super) fn how_it_works(&mut self, ws: &mut Workspace, url: &str) -> Result<(), ToolError> {
         self.step(ws, Step::Study, Status::Inspecting, "Reading its JavaScript and watching what it does…")?;
         // The routes left the browser on another page; these look at the start page.
         if let Err(e) = self.call("web_site_open", json!({"url": url})) {
-            log::warn!("Opening {url} again failed: {e}");
+            log_reopen_failure(url, &e);
         }
         let mut notes = String::from("# How it works\n\nDeep mode: what the site's JavaScript is made of and what its start page did while we watched.\n");
         let looks = [
@@ -425,4 +425,9 @@ pub(super) fn describe(out: &ToolOutput) -> String {
         }
         ToolOutput::Value(v) => format!("```json\n{}\n```\n", serde_json::to_string_pretty(v).unwrap_or_default().chars().take(20_000).collect::<String>()),
     }
+}
+
+/// Say that the site could not be opened again, naming it without any credential in its address.
+pub(super) fn log_reopen_failure(url: &str, e: &ToolError) {
+    log::warn!("Opening {} again failed: {}", crate::detect::shown_address(url), crate::http::loggable(&e.to_string()));
 }
