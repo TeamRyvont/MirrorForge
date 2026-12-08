@@ -105,7 +105,7 @@ impl Drop for SiteBrowser {
         if let Some(id) = self.own_tab.as_ref().filter(|_| !self.tab_closed.load(Ordering::SeqCst)) {
             let dl = Deadline::new(Duration::from_secs(3), crate::tool::CancelToken::default());
             if let Err(e) = browser_call(&self.endpoint, "Target.closeTarget", json!({"targetId": id}), &dl) {
-                log::warn!("couldn't close the study tab in your browser: {}", e.message);
+                log::warn!("couldn't close the study tab in your browser: {:?} ({:?})", e.code, e.category);
             }
         }
     }
@@ -562,7 +562,7 @@ fn or_logged<T>(what: &str, result: Result<T, ToolError>) -> Option<T> {
     match result {
         Ok(v) => Some(v),
         Err(e) => {
-            log::warn!("couldn't {what}: {}", e.message);
+            log::warn!("couldn't {what}: {:?} ({:?})", e.code, e.category);
             None
         }
     }
@@ -1953,5 +1953,48 @@ for (const t of tabs) t.onclick = () => tabs.forEach(o => o.setAttribute('aria-s
         assert!(values("backgrounds").contains(&"#f5f2ec".to_string()), "{:?}", values("backgrounds"));
         assert!(values("backgrounds").contains(&"#1e66f580".to_string()), "{:?}", values("backgrounds"));
         assert_eq!(values("text_colors"), ["#2d2b26"]);
+    }
+
+    thread_local! {
+        static WARNINGS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    struct WarningCapture;
+
+    impl log::Log for WarningCapture {
+        fn enabled(&self, _: &log::Metadata) -> bool {
+            true
+        }
+        fn log(&self, record: &log::Record) {
+            if record.level() == log::Level::Warn {
+                WARNINGS.with(|w| w.borrow_mut().push(record.args().to_string()));
+            }
+        }
+        fn flush(&self) {}
+    }
+
+    /// A failed best-effort step logs its operation, code and category, never the error's own text,
+    /// which can carry page content (AGENTS.md rule 20), and the capture carries on without it.
+    #[test]
+    fn failed_capture_steps_log_no_error_text() {
+        static CAPTURE: WarningCapture = WarningCapture;
+        // This is the only test in the engine crate that installs a logger.
+        log::set_logger(&CAPTURE).expect("no other logger is installed in the engine tests");
+        log::set_max_level(log::LevelFilter::Warn);
+        WARNINGS.with(|w| w.borrow_mut().clear());
+        let secret = "reading the page failed: ReferenceError: hunter2-session-token is not defined";
+        let failing = || -> Result<u8, super::ToolError> { Err(super::ToolError::new(super::ErrorCode::ProgramFailed, secret)) };
+        let expected = failing().unwrap_err();
+        assert_eq!(super::or_logged("read the address", failing()), None);
+        super::note_failure("scroll through the page", failing());
+        assert_eq!(super::or_logged("fine", Ok::<_, super::ToolError>(7)), Some(7));
+        let lines = WARNINGS.with(|w| w.borrow().clone());
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        for (line, what) in lines.iter().zip(["read the address", "scroll through the page"]) {
+            assert!(line.contains(what), "{line}");
+            assert!(line.contains(&format!("{:?}", expected.code)), "{line}");
+            assert!(line.contains(&format!("{:?}", expected.category)), "{line}");
+            assert!(!line.contains("hunter2") && !line.contains("ReferenceError"), "{line}");
+        }
     }
 }
