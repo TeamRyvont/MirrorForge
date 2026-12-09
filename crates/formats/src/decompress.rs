@@ -86,15 +86,18 @@ pub fn xz(input: &[u8], max_out: u64) -> Result<Vec<u8>, DecompressError> {
             Ok(()) => {}
             Err(_) if out.exceeded => return Err(DecompressError::TooLarge),
             Err(lzma_rs::error::Error::HeaderTooShort(_)) => return Err(DecompressError::Truncated),
-            Err(e) => return Err(xz_decode_error(stream, &e)),
+            // The range's footer and index are already checked, so running out of input
+            // inside it is damage, not a cut-off file.
+            Err(e) => return Err(xz_decode_error(stream, &e, DecompressError::Corrupt)),
         }
     }
     Ok(out.buf)
 }
 
-fn xz_decode_error(stream: &[u8], error: &lzma_rs::error::Error) -> DecompressError {
+/// `eof` is what the decoder running out of input means to the caller.
+fn xz_decode_error(stream: &[u8], error: &lzma_rs::error::Error, eof: DecompressError) -> DecompressError {
     match error {
-        lzma_rs::error::Error::IoError(e) if e.kind() == io::ErrorKind::UnexpectedEof => DecompressError::Truncated,
+        lzma_rs::error::Error::IoError(e) if e.kind() == io::ErrorKind::UnexpectedEof => eof,
         lzma_rs::error::Error::XzError(reason) => xz_unsupported(stream, reason).map_or(DecompressError::Corrupt, DecompressError::Unsupported),
         _ => DecompressError::Corrupt,
     }
@@ -161,7 +164,7 @@ pub(crate) fn xz_single(input: &[u8], max_out: u64) -> Result<Vec<u8>, Decompres
             drop(out);
             xz(prefix, max_out)
         }
-        Err(e) => Err(xz_decode_error(input, &e)),
+        Err(e) => Err(xz_decode_error(input, &e, DecompressError::Truncated)),
     }
 }
 
@@ -494,7 +497,19 @@ mod tests {
         let mut damaged = fx::XZ_FIXTURE.to_vec();
         let mid = damaged.len() / 2;
         damaged[mid] ^= 0xff;
-        assert!(!matches!(xz(&damaged, 1 << 20), Err(DecompressError::Unsupported(_)) | Ok(_)));
+        assert_eq!(xz(&damaged, 1 << 20), Err(DecompressError::Corrupt));
+        assert_eq!(xz_single(&damaged, 1 << 20), Err(DecompressError::Corrupt));
+        // xz() decodes only ranges whose footer and index it has checked, so the decoder running
+        // out of input inside one is damage.
+        let plain: Vec<u8> = (0u32..8000).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8 % 7 + b'a').collect();
+        let mut complete = Vec::new();
+        lzma_rs::xz_compress(&mut io::Cursor::new(&plain), &mut complete).unwrap();
+        let mut eof_inside = complete.clone();
+        eof_inside[8027] ^= 0x80;
+        assert!(
+            matches!(lzma_rs::xz_decompress(&mut io::Cursor::new(&eof_inside), &mut Vec::new()), Err(lzma_rs::error::Error::IoError(e)) if e.kind() == io::ErrorKind::UnexpectedEof)
+        );
+        assert_eq!(xz(&eof_inside, 1 << 20), Err(DecompressError::Corrupt));
         // A flipped feature flag or filter id without its CRC32 is damage, not a feature.
         let mut flag = unhex(XZ_X86);
         flag[7] = 0x0a;
