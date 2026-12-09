@@ -283,53 +283,65 @@ pub(crate) fn lzma_zip(input: &[u8], expected_size: u64, has_end_marker: bool, m
 /// Decompress every concatenated bzip2 stream (pbzip2 writes one per chunk, and `bzip2 -d` reads
 /// them all), producing at most `max_out` bytes in total. The decoder stops at the end of the first
 /// stream without saying where that was, so the end is found from the stream itself, and the next
-/// stream is read only if its header starts right there.
+/// stream is read only if its header starts right there. A later stream that can't be read, or
+/// doesn't fit the budget, ends the output there: the streams before it are kept, as a single-stream
+/// decode kept the first (see [`bzip2_streams`] to learn that it happened).
 pub fn bzip2(input: &[u8], max_out: u64) -> Result<Vec<u8>, DecompressError> {
-    bzip2_streams(input, max_out).map(|(out, _)| out)
+    bzip2_streams(input, max_out, &|| false).map(|s| s.out)
 }
 
-/// [`bzip2`], also giving where each stream after the first began in `input`, so a scan that found
-/// those headers as regions of their own can tell they were read already.
-pub fn bzip2_streams(input: &[u8], max_out: u64) -> Result<(Vec<u8>, Vec<usize>), DecompressError> {
+/// What [`bzip2_streams`] read.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Bzip2Streams {
+    /// Every stream read, in order.
+    pub out: Vec<u8>,
+    /// Where each stream after the first that was read began in the input, so a scan that found
+    /// those headers as regions of their own can tell they were read already.
+    pub starts: Vec<usize>,
+    /// The stream that ended the output early: where it began and why it couldn't be read.
+    pub failed: Option<(usize, DecompressError)>,
+}
+
+/// [`bzip2`], saying where each joined stream began and which one, if any, stopped it. Only the
+/// first stream failing is an error. `cancelled` is asked before each stream after the first; once
+/// it says yes, what was read so far is returned.
+pub fn bzip2_streams(input: &[u8], max_out: u64, cancelled: &dyn Fn() -> bool) -> Result<Bzip2Streams, DecompressError> {
     let cap = cap_of(max_out);
-    let mut out = Vec::new();
-    let mut starts = Vec::new();
-    let mut rest = input;
+    let mut read = Bzip2Streams { out: Vec::new(), starts: Vec::new(), failed: None };
+    let mut at = 0;
     loop {
-        let left = cap.saturating_sub(out.len());
+        let rest = input.get(at..).unwrap_or_default();
+        let left = cap.saturating_sub(read.out.len());
         // DecoderReader buffers ahead without exposing how many compressed bytes it consumed.
         // Look for the trailer only in bytes requested by the decoder. Stop supplying input at
         // that boundary so the decoder itself verifies it before we join another member.
         let mut reader = Bzip2Member { stream: rest, pos: 0, end: None };
-        let decoded = read_capped(bzip2_rs::DecoderReader::new(&mut reader), left);
-        let (member, end) = match decoded {
-            Ok(member) => (member, reader.end.ok_or(DecompressError::Corrupt)?),
+        let decoded = match read_capped(bzip2_rs::DecoderReader::new(&mut reader), left) {
+            Ok(member) => reader.end.map(|end| (member, Some(end))).ok_or(DecompressError::Corrupt),
+            // The first end marker was inside block data (an accidental match): the stream's real
+            // end can't be told, so read it whole and join nothing after it.
             Err(DecompressError::Corrupt) if reader.end.is_some_and(|end| end < rest.len()) => {
-                // A marker can occur inside compressed block data. If an unrestricted decode
-                // succeeds, locate its shortest complete prefix within the bytes it requested.
-                let mut unread = rest;
-                let member = read_capped(bzip2_rs::DecoderReader::new(&mut unread), left)?;
-                let mut lo = reader.pos + 1;
-                let mut hi = rest.len() - unread.len();
-                while lo < hi {
-                    let mid = lo + (hi - lo) / 2;
-                    let mut probe = bzip2_rs::DecoderReader::new(&rest[..mid]);
-                    if io::copy(&mut probe, &mut io::sink()).is_ok() {
-                        hi = mid;
-                    } else {
-                        lo = mid + 1;
-                    }
-                }
-                (member, hi)
+                read_capped(bzip2_rs::DecoderReader::new(rest), left).map(|member| (member, None))
             }
-            Err(e) => return Err(e),
+            Err(e) => Err(e),
         };
-        out.extend(member);
-        rest = rest.get(end..).ok_or(DecompressError::Corrupt)?;
-        if !is_bzip2_header(rest) {
-            return Ok((out, starts));
+        let (member, end) = match decoded {
+            Ok(decoded) => decoded,
+            Err(e) if at == 0 => return Err(e),
+            Err(e) => {
+                read.failed = Some((at, e));
+                return Ok(read);
+            }
+        };
+        if at > 0 {
+            read.starts.push(at);
         }
-        starts.push(input.len() - rest.len());
+        read.out.extend(member);
+        let Some(end) = end else { return Ok(read) };
+        at += end;
+        if !is_bzip2_header(input.get(at..).unwrap_or_default()) || cancelled() {
+            return Ok(read);
+        }
     }
 }
 
@@ -635,30 +647,62 @@ mod tests {
     const BZ_SECOND: &str = "425a683931415926535984529094000005d180001040002e039c0020002200d0d040d0340504bd384f1e1e2ee48a70a12108a52128";
     const BZ_EMPTY: &str = "425a683917724538509000000000";
 
-    /// Every concatenated stream is read, as `bzip2 -d` does, within one output budget; a header
-    /// that turns up inside compressed data doesn't cut a stream short.
+    /// Every concatenated stream is read, as `bzip2 -d` does, within one output budget, and only
+    /// streams that start exactly where the last one ended are joined.
     #[test]
     fn bzip2_reads_every_concatenated_stream() {
         let hex = |s: &str| (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect::<Vec<u8>>();
         let (first, second, empty) = (hex(BZ_FIRST), hex(BZ_SECOND), hex(BZ_EMPTY));
+        let streams = |data: &[u8], max_out| bzip2_streams(data, max_out, &|| false);
         let joined = [first.clone(), empty.clone(), second.clone(), first.clone()].concat();
         assert_eq!(bzip2(&joined, 1 << 20).unwrap(), b"first stream\nsecond stream\nfirst stream\n");
-        assert_eq!(bzip2(&joined, 20), Err(DecompressError::TooLarge), "the budget covers all streams together");
-        // A header spliced into the middle of a stream is tried and fails; the damage is still reported.
+        // A damaged stream is still damaged: no header inside it is ever tried as a stream.
         let mut fake = fx::BZIP2_FIXTURE.to_vec();
         let mid = fake.len() / 2;
         fake.splice(mid..mid, b"BZh91AY&SY".iter().copied());
-        assert!(bzip2(&fake, 1 << 20).is_err(), "a damaged stream is still damaged");
+        assert!(bzip2(&fake, 1 << 20).is_err(), "a damaged first stream is an error");
         assert_eq!(bzip2(&[fx::BZIP2_FIXTURE, &second].concat(), 1 << 20).unwrap(), [fx::BZIP2_PLAIN, b"second stream\n"].concat());
         // Two streams with other data between them are separate regions, not one stream.
         let apart = [first.clone(), vec![0; 16], second.clone()].concat();
-        assert_eq!(bzip2_streams(&apart, 1 << 20).unwrap(), (b"first stream\n".to_vec(), vec![]));
+        assert_eq!(streams(&apart, 1 << 20).unwrap(), Bzip2Streams { out: b"first stream\n".to_vec(), starts: vec![], failed: None });
         // Data between them that ends like a stream (a copy of one's last bytes) is not a stream end.
         let tail = first[first.len() - 11..].to_vec();
         let lookalike = [first.clone(), tail, second.clone()].concat();
-        assert_eq!(bzip2_streams(&lookalike, 1 << 20).unwrap(), (b"first stream\n".to_vec(), vec![]));
+        assert_eq!(streams(&lookalike, 1 << 20).unwrap(), Bzip2Streams { out: b"first stream\n".to_vec(), starts: vec![], failed: None });
         let adjacent = [first.clone(), second.clone()].concat();
-        assert_eq!(bzip2_streams(&adjacent, 1 << 20).unwrap(), (b"first stream\nsecond stream\n".to_vec(), vec![first.len()]));
+        assert_eq!(
+            streams(&adjacent, 1 << 20).unwrap(),
+            Bzip2Streams { out: b"first stream\nsecond stream\n".to_vec(), starts: vec![first.len()], failed: None }
+        );
+        // Asked to stop, it returns what it has read.
+        assert_eq!(bzip2_streams(&adjacent, 1 << 20, &|| true).unwrap().out, b"first stream\n");
+    }
+
+    /// A later stream that is cut short, damaged or over the budget keeps the streams read before
+    /// it and says which one stopped the output; the first stream failing is still an error.
+    #[test]
+    fn a_later_bzip2_stream_that_fails_keeps_the_streams_before_it() {
+        let hex = |s: &str| (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect::<Vec<u8>>();
+        let (first, second) = (hex(BZ_FIRST), hex(BZ_SECOND));
+        let cut = [&first[..], &second[..second.len() - 6]].concat();
+        let junk = [&first[..], b"BZh91AY&SYjunk"].concat();
+        for data in [&cut, &junk] {
+            let read = bzip2_streams(data, 1 << 20, &|| false).unwrap();
+            assert_eq!(read.out, b"first stream\n");
+            assert_eq!(read.starts, Vec::<usize>::new());
+            assert_eq!(read.failed.as_ref().map(|f| f.0), Some(first.len()));
+            assert!(read.failed.is_some_and(|f| f.1 != DecompressError::TooLarge));
+            assert_eq!(bzip2(data, 1 << 20).unwrap(), b"first stream\n");
+        }
+        // 13 bytes fit a 20-byte budget; the second stream's 14 more don't.
+        let both = [first.clone(), second.clone(), first.clone()].concat();
+        let read = bzip2_streams(&both, 20, &|| false).unwrap();
+        assert_eq!(read, Bzip2Streams { out: b"first stream\n".to_vec(), starts: vec![], failed: Some((first.len(), DecompressError::TooLarge)) });
+        let read = bzip2_streams(&both, 30, &|| false).unwrap();
+        assert_eq!(read.starts, vec![first.len()], "the streams read are reported even when a later one fails");
+        assert_eq!(read.failed, Some((first.len() + second.len(), DecompressError::TooLarge)));
+        assert_eq!(bzip2_streams(&first, 5, &|| false), Err(DecompressError::TooLarge));
+        assert!(bzip2_streams(&first[..first.len() - 6], 1 << 20, &|| false).is_err());
     }
 
     #[test]
