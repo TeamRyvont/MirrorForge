@@ -172,7 +172,8 @@ pub fn ask(
         if let Some(lost) = ws.manifest.agent_session.as_deref()
             && let Err(e) = forget_lost_session(&ws.root, lost)
         {
-            log::warn!("Forgetting the lost builder session failed: {e}");
+            // Only the error's code: its message can name the project's folder.
+            log::warn!("Forgetting the lost builder session failed: {:?}", e.code);
         }
         from = AnsweredFrom::TheFiles;
         builder_before = None;
@@ -210,7 +211,8 @@ fn bring_back_session(ws: &Workspace, entry: &crate::BackendEntry, id: &str) {
     if let Some(saved) = super::kept_session_bytes(ws) {
         let adapter = crate::cli_agents::AgentAdapters::default().for_backend(&entry.config.model, &entry.options);
         if let Err(e) = adapter.restore_session(id, &saved, &ws.root) {
-            log::warn!("Bringing back the builder session failed: {e}");
+            // Only the error's code: its message can name the project's folder.
+            log::warn!("Bringing back the builder session failed: {:?}", e.code);
         }
     }
 }

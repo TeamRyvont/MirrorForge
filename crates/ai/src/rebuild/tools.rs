@@ -573,7 +573,7 @@ fn rebuild_check(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, ToolErr
     let mark = self_check::taken_mark(&ws.root, &id);
     let taken = mark.as_ref().is_some_and(|m| m.is_file());
     if let Some(mark) = &mark {
-        crate::fsio::present(std::fs::remove_file(mark), "Removing", mark);
+        crate::fsio::present(std::fs::remove_file(mark), "Removing a check mark file");
     }
     match answer {
         Some(a) => Ok(ToolOutput::Value(json!({"project": ws.root.display().to_string(), "report": a.text.unwrap_or_default()}))),

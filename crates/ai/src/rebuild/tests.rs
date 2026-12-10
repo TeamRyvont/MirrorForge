@@ -5805,12 +5805,45 @@ impl log::Log for CapturedLog {
     fn flush(&self) {}
 }
 
+/// The one log capture both log tests share, and a lock so they don't read each other's lines.
+static LOG: CapturedLog = CapturedLog(Mutex::new(Vec::new()));
+static LOG_TESTS: Mutex<()> = Mutex::new(());
+
+/// A filesystem failure is logged with a fixed description and the error kind only: neither the
+/// private path nor the raw error text reaches the log, and a missing path logs nothing.
+#[test]
+fn filesystem_diagnostics_leave_out_the_path_and_the_raw_error() {
+    let _one_at_a_time = LOG_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    LOG.0.lock().unwrap().clear();
+    let _ = log::set_logger(&LOG);
+    log::set_max_level(log::LevelFilter::Trace);
+    let d = tempfile::tempdir().unwrap();
+    let private = d.path().join("private-client-folder");
+    std::fs::write(&private, b"a file, not a folder").unwrap();
+    let inside = private.join("notes.md");
+
+    LOG.0.lock().unwrap().clear();
+    let got = crate::fsio::present(std::fs::read(&inside), "Reading a note file");
+    assert!(got.is_none());
+    let logged = LOG.0.lock().unwrap().join("\n");
+    assert!(logged.contains("Reading a note file failed"), "the failure is logged: {logged}");
+    assert!(!logged.contains("private-client-folder"), "the path is logged: {logged}");
+    assert!(!logged.contains(&d.path().to_string_lossy().to_string()), "the folder is logged: {logged}");
+    assert!(!logged.contains("os error"), "the raw error is logged: {logged}");
+
+    LOG.0.lock().unwrap().clear();
+    let missing = crate::fsio::present(std::fs::read(d.path().join("absent.md")), "Reading a note file");
+    assert!(missing.is_none());
+    assert!(LOG.0.lock().unwrap().is_empty(), "a missing file is silent");
+}
+
 /// A site or model address with a password and a key in it never reaches the log, nor does an error
 /// that repeats it: not in the warning for a site that wouldn't open again (the real reopen step of a
 /// deep study), nor in the debug line for a model server that didn't answer.
 #[test]
 fn logs_leave_out_the_credentials_in_an_address() {
-    static LOG: CapturedLog = CapturedLog(Mutex::new(Vec::new()));
+    let _one_at_a_time = LOG_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    LOG.0.lock().unwrap().clear();
     // No other test in this crate's unit-test binary sets a logger; if one did, the lines below would
     // be missing and the "the failed reopen is logged" and "the failed ask is logged" checks would fail,
     // not pass by accident.

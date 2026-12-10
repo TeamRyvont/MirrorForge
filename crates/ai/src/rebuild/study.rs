@@ -75,7 +75,7 @@ impl Worker {
                 self.step(ws, Step::Study, Status::Inspecting, "Photographing the page and reading its layout…")?;
                 let capture = ws.capture_dir();
                 if capture.exists() {
-                    crate::fsio::present(std::fs::remove_dir_all(&capture), "Removing", &capture);
+                    crate::fsio::present(std::fs::remove_dir_all(&capture), "Removing the capture folder");
                 }
                 // The widths the check compares at, so every picture has its pair.
                 let widths = self.engine.session().settings.build.widths();
@@ -282,7 +282,7 @@ impl Worker {
         let capture = ws.capture_dir();
         let read = |dir: &Path| {
             let path = dir.join("capture.json");
-            crate::fsio::present(std::fs::read(&path), "Reading", &path).and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            crate::fsio::present(std::fs::read(&path), "Reading a capture file").and_then(|b| serde_json::from_slice::<Value>(&b).ok())
         };
         let found = read(&capture).unwrap_or(Value::Null);
         let max = self.engine.session().settings.build.max_pages.min(kinds::website::MAX_ROUTES);
@@ -429,5 +429,6 @@ pub(super) fn describe(out: &ToolOutput) -> String {
 
 /// Say that the site could not be opened again, naming it without any credential in its address.
 pub(super) fn log_reopen_failure(url: &str, e: &ToolError) {
-    log::warn!("Opening {} again failed: {}", crate::detect::shown_address(url), crate::http::loggable(&e.to_string()));
+    // Only the error's code: its text can repeat a local path or a credential.
+    log::warn!("Opening {} again failed: {:?}", crate::detect::shown_address(url), e.code);
 }

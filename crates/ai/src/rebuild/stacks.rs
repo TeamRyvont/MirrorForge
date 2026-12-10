@@ -224,7 +224,7 @@ pub type LanguageFiles = Vec<(&'static str, Option<Vec<(std::path::PathBuf, u64,
 
 pub fn language_files(app: &std::path::Path) -> LanguageFiles {
     let stat = |p: std::path::PathBuf| {
-        let meta = crate::fsio::present(std::fs::metadata(&p), "Reading the size of", &p);
+        let meta = crate::fsio::present(std::fs::metadata(&p), "Reading the size of a project file");
         let (len, time) = (meta.as_ref().map_or(0, std::fs::Metadata::len), meta.and_then(|m| m.modified().ok()));
         (p, len, time)
     };

@@ -375,7 +375,7 @@ impl RebuildRun {
                 // continuation and no study kept in this mode) starts a new one.
                 let continuing = opts.continuing || (opts.message.is_none() && kept_without_api.in_mode);
                 if !continuing && !ws.capture_dir().exists() {
-                    crate::fsio::present(std::fs::remove_file(ws.transcript_path()), "Removing", &ws.transcript_path());
+                    crate::fsio::present(std::fs::remove_file(ws.transcript_path()), "Removing the transcript file");
                 }
                 Some(hub.start_builder(&entry, opts.beginner, Some(ws.transcript_path()), run_deep, Some(notes::notes_dir(&ws.inbox_dir())), gate.clone())?)
             }
@@ -385,7 +385,7 @@ impl RebuildRun {
         let fresh = opts.message.is_none() || !capture_in_mode(&ws, run_deep);
         let extractor = match extractor_entry {
             Some(e) if fresh && e.config.kind != BackendKind::AgentCli && !clean_room => {
-                crate::fsio::present(std::fs::remove_file(ws.root.join(EXTRACT_TRANSCRIPT)), "Removing", &ws.root.join(EXTRACT_TRANSCRIPT));
+                crate::fsio::present(std::fs::remove_file(ws.root.join(EXTRACT_TRANSCRIPT)), "Removing the extract transcript file");
                 // Held against the same limit, by the builder's gate or one of its own.
                 let held = gate.clone().or_else(|| spending::key_billed(&e.config).then(|| ledger::SpendGate::new(&ws.root)));
                 Some((e.config.name.clone(), hub.start_extractor(&e, opts.beginner, Some(ws.root.join(EXTRACT_TRANSCRIPT)), held.clone())?, held))
@@ -2348,7 +2348,7 @@ fn app_is_empty(ws: &Workspace) -> bool {
 
 /// Whether a folder holds nothing: no files or folders, or no folder at all.
 fn folder_is_empty(dir: &Path) -> bool {
-    crate::fsio::present(std::fs::read_dir(dir), "Listing", dir).is_none_or(|mut entries| entries.next().is_none())
+    crate::fsio::present(std::fs::read_dir(dir), "Listing a project folder").is_none_or(|mut entries| entries.next().is_none())
 }
 
 /// Said when app/ is empty, so a builder that claims it built the project can't hide that nothing
@@ -2372,10 +2372,10 @@ const HANDOFF_CHARS: usize = 16_000;
 /// The builder's session as the project kept it, if it did.
 fn kept_session_bytes(ws: &Workspace) -> Option<Vec<u8>> {
     let path = ws.agent_session_path();
-    if crate::fsio::present(std::fs::metadata(&path), "Reading the size of", &path)?.len() > MAX_KEPT_SESSION {
+    if crate::fsio::present(std::fs::metadata(&path), "Reading the size of the kept session")?.len() > MAX_KEPT_SESSION {
         return None;
     }
-    crate::fsio::present(std::fs::read(&path), "Reading", &path)
+    crate::fsio::present(std::fs::read(&path), "Reading the kept session")
 }
 
 /// The kept session as text, for a handoff (a broken byte doesn't lose the rest).
