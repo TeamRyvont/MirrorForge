@@ -445,6 +445,8 @@ impl OpenAi {
         on_delta: &mut dyn FnMut(Delta),
         stop: &Stop,
     ) -> Result<TurnResult, ToolError> {
+        // Every compatibility retry enters here too, after the previous request may have stopped.
+        stop.check()?;
         let agent = http::stream_agent(self.stream_limit);
         let count = Count::of(&self.backend, &self.model, &req.tag).map(|c| Count { stop: Some(stop), ..c });
         let (body, call) = http::post_json(&agent, &self.label, &self.url("chat/completions"), &self.headers(), &self.body_with(req, bound), count)
