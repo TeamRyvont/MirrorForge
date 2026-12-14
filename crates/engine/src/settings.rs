@@ -1548,7 +1548,7 @@ default = "Claude Code"
         let original = std::fs::read(&path).unwrap();
         // Held with no sharing: reading fails with a sharing violation, not "not found".
         let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
-        let s = Settings::load_from(&path);
+        let mut s = Settings::load_from(&path);
         assert!(s.not_loaded.is_some(), "a held file isn't a missing file");
         drop(held);
         assert!(s.save_to(&path).is_err(), "readable again, but what's in memory is still only defaults");
@@ -1559,7 +1559,7 @@ default = "Claude Code"
         let garbled: &[u8] = b"mode = [[[ \xff";
         std::fs::write(&path, garbled).unwrap();
         let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(&path).unwrap();
-        let s = Settings::load_from(&path);
+        let mut s = Settings::load_from(&path);
         assert!(s.not_loaded.as_deref().is_some_and(|why| why.contains("couldn't be set aside")), "{:?}", s.not_loaded);
         drop(held);
         assert!(s.save_to(&path).is_err());
@@ -1785,10 +1785,10 @@ default = "Claude Code"
         assert!(old.build.spending_limit().is_some(), "a config from before the setting gets a limit");
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
-        let off = crate::tools::setup_tools::with_setting(&Settings::default(), "build.spending_limit_usd", serde_json::Value::Null).unwrap();
+        let mut off = crate::tools::setup_tools::with_setting(&Settings::default(), "build.spending_limit_usd", serde_json::Value::Null).unwrap();
         off.save_to(&path).unwrap();
         assert_eq!(Settings::load_from(&path).build.spending_limit(), None, "no limit is kept");
-        let raised = crate::tools::setup_tools::with_setting(&off, "build.spending_limit_usd", serde_json::json!(25)).unwrap();
+        let mut raised = crate::tools::setup_tools::with_setting(&off, "build.spending_limit_usd", serde_json::json!(25)).unwrap();
         raised.save_to(&path).unwrap();
         assert_eq!(Settings::load_from(&path).build.spending_limit(), Some(25.0));
         let odd: Settings = toml::from_str("[build]\nspending_limit_usd = -3.0\n").unwrap();
