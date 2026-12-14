@@ -19,7 +19,7 @@ Rules:
 const HOW_TO_WORK: &str = "How to work: you lead the investigation and the craft-anything tools answer your questions with evidence.";
 
 /// The Map stage: plan the work as a checklist the person can follow.
-const MAP_STEP: &str = "Make a short checklist with TodoWrite: 3-7 steps in plain words the person can follow (no file names or jargon), each with a short activeForm such as \"Drawing the map\"; the person watches it live, so keep it updated as you go.";
+const MAP_STEP: &str = "Make a short checklist with your native checklist or plan tool (TodoWrite when available). If you have no native checklist tool, use Craft Anything's build_checklist tool. Use 3-7 steps in plain words the person can follow (no file names or jargon). If the tool supports activeForm, use a short phrase such as \"Drawing the map\"; the person watches the checklist live, so keep it updated as you go.";
 
 /// The whole method's build step: the Code and Compile stages together.
 const BUILD_STEP: &str = "Build it in app/ and fix errors until the build succeeds.";
@@ -437,7 +437,7 @@ pub(super) fn pictures_note(ws: &Workspace, kind: &dyn TargetKind, sees: bool) -
         return None;
     }
     let names = pics.iter().filter_map(|p| p.file_name()).map(|n| format!("reference/{}", n.to_string_lossy())).collect::<Vec<_>>().join(", ");
-    let checked = kind.self_screenshots() && !ws.manifest.own_project();
+    let checked = kind.pictured(ws) && !ws.manifest.own_project();
     if !sees {
         let mut s = format!(
             "The person added {} picture(s) of the original: {names}. They show the result they expect, but you can't look at pictures: build from their request and description, and ask them with core_person_ask what the pictures show (the camera or view, the on-screen layout, the colours) wherever that changes what you build. Don't open or read them.",
@@ -466,6 +466,11 @@ pub(super) fn pictures_reminder(ws: &Workspace, sees: bool) -> String {
     }
     if !sees {
         return format!("\n\nKeep to what the person said their {n} picture(s) of the original in reference/ show; you can't look at them yourself.");
+    }
+    // A console program isn't pictured, so there is no screenshot of it to compare. (Kind-blind:
+    // a game put on a console stack, which is still pictured, loses this line too.)
+    if !kinds::screenshot::pictured(ws) {
+        return format!("\n\nKeep matching the {n} picture(s) of the original in reference/ (open any you haven't looked at yet).");
     }
     format!(
         "\n\nKeep matching the {n} picture(s) of the original in reference/ (open any you haven't looked at yet), and compare a fresh screenshot of your build with them before you reply."
