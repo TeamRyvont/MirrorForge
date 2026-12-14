@@ -18,7 +18,7 @@ const LIMITED_TURN: &str = concat!(
 fn recorded_turn(ws: &mut Workspace, body: &str) -> ProjectUsage {
     let mut cli = stand_in(ws, body);
     let mut worker = check_worker(ws, false);
-    worker.usage = Some(UsageClock { root: ws.root.clone(), since: Instant::now() });
+    worker.usage = Some(UsageClock { root: ws.root.clone(), since: Instant::now(), started: false, pending_turns: Vec::new() });
     let mut fingerprints = AppFingerprintCache::default();
     worker.builder_turn(ws, &mut cli, "Make the buttons blue", false, None, &mut fingerprints).unwrap();
     ProjectUsage::read(&ws.root).known().unwrap()
