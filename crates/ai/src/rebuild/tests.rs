@@ -5877,3 +5877,46 @@ fn logs_leave_out_the_credentials_in_an_address() {
         assert!(!debug.contains(secret), "the debug line repeats {secret}: {debug}");
     }
 }
+
+/// The notes go to the builder whether the step that says so was cancelled or its status couldn't be
+/// saved, and the log tells the two apart: a cancellation is not a failure, and a failed save is
+/// logged without the project's folder, the raw error or the note's text.
+#[test]
+fn a_cancelled_notes_step_is_logged_apart_from_a_failed_status_save() {
+    let _one_at_a_time = LOG_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = log::set_logger(&LOG);
+    log::set_max_level(log::LevelFilter::Trace);
+    let cancelled_line = "cancelled before it reported reading the notes";
+    let failed_line = "Saving the build status before reading the notes failed";
+
+    // Cancelled: the notes still go in, and nothing says a save failed.
+    let d = tempfile::tempdir().unwrap();
+    let mut ws = Workspace::create(d.path(), "x", "Copy this site", TargetRef::None).unwrap();
+    let run = bare_run(&ws);
+    run.add_note("make it blue".into(), "make it blue".into(), Vec::new());
+    let w = notes_worker(&ws, &run);
+    w.stop.cancel();
+    LOG.0.lock().unwrap().clear();
+    let (prompt, _) = w.added(&mut ws, true, true).unwrap().expect("a cancelled step still hands the notes over");
+    assert!(prompt.contains("make it blue"), "{prompt}");
+    let logged = LOG.0.lock().unwrap().join("\n");
+    assert!(logged.contains(cancelled_line), "the cancellation is logged: {logged}");
+    assert!(!logged.contains(failed_line), "a cancellation is not a failed save: {logged}");
+
+    // The status can't be saved (the project file on disk is unreadable): the notes still go in.
+    let d = tempfile::tempdir().unwrap();
+    let private = d.path().join("private-client-folder");
+    let mut ws = Workspace::create(&private, "x", "Copy this site", TargetRef::None).unwrap();
+    std::fs::write(ws.root.join(craft_anything_engine::workspace::MANIFEST), b"not a project file").unwrap();
+    let run = bare_run(&ws);
+    run.add_note("secret-note-text".into(), "secret-note-text".into(), Vec::new());
+    LOG.0.lock().unwrap().clear();
+    let (prompt, _) = notes_worker(&ws, &run).added(&mut ws, true, true).unwrap().expect("a failed save still hands the notes over");
+    assert!(prompt.contains("secret-note-text"), "{prompt}");
+    let logged = LOG.0.lock().unwrap().join("\n");
+    assert!(logged.contains(failed_line), "the failed save is logged: {logged}");
+    assert!(!logged.contains(cancelled_line), "a failed save is not a cancellation: {logged}");
+    for private in ["private-client-folder", &d.path().to_string_lossy(), "secret-note-text", "not a project file"] {
+        assert!(!logged.contains(private), "the log repeats {private}: {logged}");
+    }
+}

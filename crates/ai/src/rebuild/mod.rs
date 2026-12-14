@@ -909,9 +909,13 @@ impl Worker {
         for n in &notes {
             self.emit(RunEvent::Note { shown: n.shown.clone(), pictures: n.pictures.clone() });
         }
-        // A cancelled step can't be reported, but the notes go in either way.
-        if self.step(ws, Step::Build, Status::Building, "Reading what you added…").is_err() {
-            log::debug!("the run was cancelled before it reported reading the notes");
+        // A cancelled step or a status that can't be saved isn't reported, but the notes go in
+        // either way.
+        match self.step(ws, Step::Build, Status::Building, "Reading what you added…") {
+            Ok(()) => {}
+            Err(e) if e.code == ErrorCode::Cancelled => log::debug!("the run was cancelled before it reported reading the notes"),
+            // Only the error's code: its message can name the project's folder.
+            Err(e) => log::warn!("Saving the build status before reading the notes failed: {:?}", e.code),
         }
         let attached: Vec<AskedQuestion> = notes.iter().flat_map(|n| n.questions.iter().cloned()).collect();
         // A note taken before the person asked something carries no answer for it; put the
