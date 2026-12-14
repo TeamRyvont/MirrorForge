@@ -2349,6 +2349,41 @@ mod tests {
         assert!(adapters::claude_limit_windows(&json!("not an object")).is_empty());
     }
 
+    /// #941 review: a unified window with no name is left out as a top-level one is; a top-level
+    /// status it can't read keeps the status the unified window gave, as its figures do; and a
+    /// full set of unified windows gives way to the top-level one instead of returning more than
+    /// the engine keeps.
+    #[test]
+    fn claude_limit_windows_merge_the_top_level_window_into_the_unified_ones() {
+        use craft_anything_engine::workspace::{LimitStatus, MAX_LIMIT_WINDOWS};
+        let info = json!({"rateLimitType": "", "unifiedWindows": {"": {"utilization": 0.5}, "five_hour": {"utilization": 0.1}}});
+        let names: Vec<_> = adapters::claude_limit_windows(&info).into_iter().map(|w| w.window).collect();
+        assert_eq!(names, ["five_hour"], "no window is named \"\"");
+
+        let unified = json!({"seven_day": {"utilization": 0.7, "resetsAt": 9, "status": "allowed_warning"}});
+        for status in [None, Some(json!(3)), Some(json!("throttled"))] {
+            let mut info = json!({"rateLimitType": "seven_day", "unifiedWindows": unified.clone()});
+            if let Some(s) = &status {
+                info["status"] = s.clone();
+            }
+            let windows = adapters::claude_limit_windows(&info);
+            assert_eq!((windows.len(), windows[0].status, windows[0].used, windows[0].resets_at), (1, LimitStatus::Warning, Some(0.7), Some(9)), "{status:?}");
+        }
+        let info = json!({"rateLimitType": "seven_day", "status": "rejected", "unifiedWindows": unified});
+        assert_eq!(adapters::claude_limit_windows(&info)[0].status, LimitStatus::Rejected, "a status it gives still wins");
+
+        let mut info = json!({"rateLimitType": "five_hour", "status": "rejected", "utilization": 1.0, "unifiedWindows": {}});
+        for i in 0..MAX_LIMIT_WINDOWS + 2 {
+            info["unifiedWindows"][format!("w{i}")] = json!({"utilization": 0.1});
+        }
+        let windows = adapters::claude_limit_windows(&info);
+        assert_eq!(windows.len(), MAX_LIMIT_WINDOWS);
+        assert_eq!((windows[0].window.as_str(), windows[0].status), ("five_hour", LimitStatus::Rejected), "the window the event is about is kept, first");
+        // Every window survives being recorded: none is dropped by the record's own cap.
+        let plan = craft_anything_engine::workspace::PlanUsage::record(None, "Claude Code", &windows, 1);
+        assert_eq!(plan.windows, windows);
+    }
+
     #[test]
     fn plan_limit_fix_names_the_limit_and_how_long() {
         assert!(plan_limit_fix("five_hour", Some(10_000 + 3 * 3600), 10_000).contains("5-hour limit is used up"));

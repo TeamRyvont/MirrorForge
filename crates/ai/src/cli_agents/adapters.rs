@@ -479,12 +479,15 @@ fn session_full(v: &Value) -> bool {
 /// `rateLimitType`, `utilization` (fraction used) and `resetsAt` (Unix seconds) for the window it
 /// names; `unifiedWindows` (marked internal there) may add the other windows as
 /// `{utilization, resetsAt, status?}`. Every field is optional here and one of the wrong type is
-/// left out, so a newer or older Claude Code gives what it can and never fails the turn.
+/// left out, so a newer or older Claude Code gives what it can and never fails the turn. A window
+/// needs a name (an empty one is left out in both places), and at most
+/// [`MAX_LIMIT_WINDOWS`](craft_anything_engine::workspace::MAX_LIMIT_WINDOWS) are returned, the
+/// top-level one first, since the event is about it.
 pub(crate) fn claude_limit_windows(info: &Value) -> Vec<craft_anything_engine::workspace::LimitWindow> {
-    use craft_anything_engine::workspace::{LimitStatus, LimitWindow};
-    // Window names are Claude Code's identifiers; anything longer isn't one, and a plan has a handful.
-    const MAX_WINDOWS: usize = 8;
+    use craft_anything_engine::workspace::{LimitStatus, LimitWindow, MAX_LIMIT_WINDOWS};
+    // Window names are Claude Code's identifiers; anything longer isn't one.
     const MAX_NAME: usize = 64;
+    let named = |name: &str| !name.is_empty() && name.len() <= MAX_NAME;
     let status = |v: &Value| match v.get("status").and_then(Value::as_str) {
         Some("allowed") => LimitStatus::Allowed,
         Some("allowed_warning") => LimitStatus::Warning,
@@ -499,20 +502,28 @@ pub(crate) fn claude_limit_windows(info: &Value) -> Vec<craft_anything_engine::w
     };
     let mut out: Vec<LimitWindow> = Vec::new();
     if let Some(windows) = info.get("unifiedWindows").and_then(Value::as_object) {
-        for (name, v) in windows.iter().filter(|(name, v)| name.len() <= MAX_NAME && v.is_object()).take(MAX_WINDOWS) {
+        for (name, v) in windows.iter().filter(|(name, v)| named(name) && v.is_object()).take(MAX_LIMIT_WINDOWS) {
             out.push(window(name, v));
         }
     }
     // The top level is the window the event is about, with the status the server sent for it.
-    if let Some(name) = info.get("rateLimitType").and_then(Value::as_str).filter(|n| !n.is_empty() && n.len() <= MAX_NAME) {
+    // Like its figures, a status it doesn't give (missing, of the wrong type or unknown here)
+    // leaves the one `unifiedWindows` gave.
+    if let Some(name) = info.get("rateLimitType").and_then(Value::as_str).filter(|n| named(n)) {
         let top = window(name, info);
         match out.iter_mut().find(|w| w.window == name) {
             Some(known) => {
-                known.status = top.status;
+                if top.status != LimitStatus::Unknown {
+                    known.status = top.status;
+                }
                 known.used = top.used.or(known.used);
                 known.resets_at = top.resets_at.or(known.resets_at);
             }
-            None => out.insert(0, top),
+            None => {
+                // It goes first and is always kept: the last unified window gives way for it.
+                out.insert(0, top);
+                out.truncate(MAX_LIMIT_WINDOWS);
+            }
         }
     }
     out

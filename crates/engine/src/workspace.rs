@@ -788,8 +788,9 @@ pub enum LimitStatus {
     Unknown,
 }
 
-/// The most windows kept for one agent; real plans have a handful.
-const MAX_LIMIT_WINDOWS: usize = 8;
+/// The most windows kept for one agent; real plans have a handful. Readers of an agent's report
+/// return no more than this, so one report always fits.
+pub const MAX_LIMIT_WINDOWS: usize = 8;
 
 impl PlanUsage {
     /// Take one turn of `agent`: the windows it reported (`reported`, possibly none) at `now`
