@@ -689,11 +689,14 @@ fn setup_applies_what_the_given_input_confirms() {
 #[test]
 fn a_rebuild_asks_the_person_through_the_given_input() {
     let (_dir, cx) = sandbox();
+    // An approval names its action, so "always for this project" is offered.
     let ask = |kind: &str, choices: &[&str]| -> craft_anything_engine::inbox::Request {
-        serde_json::from_value(
+        let mut r: craft_anything_engine::inbox::Request = serde_json::from_value(
             serde_json::json!({"id": "r1", "kind": kind, "title": "Pick one", "detail": "some\ncontext", "choices": choices, "created_ms": 0}),
         )
-        .unwrap()
+        .unwrap();
+        r.action = (kind == "approval").then(|| "run".to_string());
+        r
     };
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let mut io = crate::Io::new(&mut out, &mut err);
@@ -705,7 +708,10 @@ fn a_rebuild_asks_the_person_through_the_given_input() {
     assert_eq!((by_text.choice, by_text.text.as_deref()), (None, Some("teal")));
     let always = answer("a\n", &mut io, ask("approval", &[]));
     assert_eq!((always.allow, always.always), (Some(true), true));
-    let once = answer("Yes\n", &mut io, ask("approval", &[]));
+    // With no action named, the approval is only ever allowed once.
+    let mut no_action = ask("approval", &[]);
+    no_action.action = None;
+    let once = answer("Yes\n", &mut io, no_action);
     assert_eq!((once.allow, once.always), (Some(true), false));
     let refused = answer("n\n", &mut io, ask("approval", &[]));
     assert_eq!(refused.allow, Some(false));
