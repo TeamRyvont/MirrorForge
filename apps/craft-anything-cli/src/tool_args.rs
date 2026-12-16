@@ -13,8 +13,10 @@ pub struct ToolInvocation {
     /// Extra `core_target_open` params for that path (`format`, `architecture`, `entry_point`, `language_id`).
     pub open_params: Map<String, Value>,
     /// The output format asked for after the tool name (`--output-format`, or `--format` when the
-    /// tool has no `format` option of its own).
+    /// tool has no `format` option of its own), or `json` for a bare `--json`.
     pub output_format: Option<String>,
+    /// `--project <folder>` after the tool name, for a tool with no `project` option of its own.
+    pub project: Option<String>,
     pub help: bool,
     /// `--version` or `-V`.
     pub version: bool,
@@ -57,6 +59,8 @@ pub enum ToolArgsError {
     UnknownFlag(String),
     #[error("{command} doesn't take another argument ({arg:?})")]
     ExtraArgument { command: String, arg: String },
+    #[error("--json (the output format) and --format both choose the output format; give one")]
+    JsonAndFormat,
 }
 
 /// `core_target_open` options a target tool accepts for its `<target-path>` (raw binaries, Deep pins).
@@ -214,6 +218,8 @@ pub fn parse(spec: &ToolSpec, schema: &Value, args: &[String]) -> Result<ToolInv
     let mut inv = ToolInvocation::default();
     let mut i = 0usize;
     let mut options_ended = false;
+    // A bare `--json` (the output format), to check against `--format` below.
+    let mut json_format = false;
     while let Some(a) = args.get(i) {
         i += 1;
         if options_ended {
@@ -232,10 +238,34 @@ pub fn parse(spec: &ToolSpec, schema: &Value, args: &[String]) -> Result<ToolInv
             inv.version = true;
             continue;
         }
+        // The global flags after a tool's name (the caller reads them to build the engine): each at most once,
+        // and never as another option's value (take_value refuses that). `--compact` is one unless the tool has
+        // a `compact` option of its own.
+        if matches!(a.as_str(), "--allow-run" | "--deep" | "--clean-room") || (a == "--compact" && !props.contains_key("compact")) {
+            once(&mut seen, &a[2..])?;
+            continue;
+        }
+        // A bare `--json` is the shorthand for `--format json`; with parameters after it, it is the tool's own.
+        if a == "--json" && !props.contains_key("json") && args.get(i).is_none_or(|n| !is_json_params(n)) {
+            once(&mut seen, "json-format")?;
+            json_format = true;
+            continue;
+        }
         let long = a.strip_prefix("--").map(|rest| match rest.split_once('=') {
             Some((k, v)) => (k.to_string(), Some(v.to_string())),
             None => (rest.to_string(), None),
         });
+        // `--project <folder>` (or `=`) for a tool with no `project` option of its own. Given once; the value
+        // is not another flag, and it is not empty.
+        if let Some((key, inline)) = long.as_ref().filter(|(k, _)| k == "project" && !props.contains_key("project")) {
+            once(&mut seen, "project")?;
+            let raw = take_value(args, &mut i, key, inline.clone())?;
+            if raw.is_empty() {
+                return Err(ToolArgsError::NeedsValue("project".into()));
+            }
+            inv.project = Some(raw);
+            continue;
+        }
         // The tool's parameters as JSON: `--json '{..}'`, `--json=@file.json`, `--json -`; `--params` is the old name.
         if let Some((key, inline)) = long.as_ref().filter(|(k, _)| (k == "json" || k == "params") && !props.contains_key(k)) {
             once(&mut seen, "json")?;
@@ -248,11 +278,14 @@ pub fn parse(spec: &ToolSpec, schema: &Value, args: &[String]) -> Result<ToolInv
             let is_target = spec.requires == Requires::Target;
             // Output format and target-open options, unless the tool has an option of the same name.
             if !props.contains_key(&snake) && (snake == "output_format" || snake == "format" || (is_target && OPEN_OPTIONS.contains(&snake.as_str()))) {
-                once(&mut seen, if snake == "format" { "output_format" } else { &snake })?;
                 let raw = take_value(args, &mut i, &key, inline)?;
+                // Classified by its value first: `--format dos-com` on a target command opens the
+                // target, so it counts against other open formats, not against `--output-format`.
                 if snake == "output_format" || (snake == "format" && !(is_target && OPEN_FORMATS.contains(&raw.as_str()))) {
+                    once(&mut seen, "output_format")?;
                     inv.output_format = Some(raw);
                 } else {
+                    once(&mut seen, &snake)?;
                     inv.open_params.insert(snake, json!(raw));
                 }
                 continue;
@@ -301,6 +334,13 @@ pub fn parse(spec: &ToolSpec, schema: &Value, args: &[String]) -> Result<ToolInv
         }
         positionals.push(a.clone());
     }
+    if json_format && inv.output_format.is_some() {
+        return Err(ToolArgsError::JsonAndFormat);
+    }
+    // A bare `--json` is `--format json`, and says so here as well as in the global pre-scan.
+    if json_format {
+        inv.output_format = Some("json".into());
+    }
     // An architecture or entry point only means something for a raw binary.
     if (inv.open_params.contains_key("architecture") || inv.open_params.contains_key("entry_point")) && !inv.open_params.contains_key("format") {
         inv.open_params.insert("format".into(), json!("raw-binary"));
@@ -332,9 +372,12 @@ pub fn parse(spec: &ToolSpec, schema: &Value, args: &[String]) -> Result<ToolInv
     Ok(inv)
 }
 
-/// Whether `--json`'s next word is the tool's parameters (inline JSON, `@file` or `-`) rather than another argument.
+/// Whether `--json`'s next word is the tool's parameters rather than another argument: inline JSON of any
+/// kind (an object, or a value that is not one, so that it is refused rather than read as a path), `@file`
+/// or `-`. A word that is not JSON, or starts with `-` (a flag or a negative number), is not.
 pub fn is_json_params(next: &str) -> bool {
-    next.starts_with('{') || next.starts_with('@') || next == "-"
+    let text = next.trim_start_matches('\u{feff}').trim_start();
+    next == "-" || text.starts_with('{') || text.starts_with('@') || (!text.starts_with('-') && serde_json::from_str::<Value>(text).is_ok())
 }
 
 fn is_bool_word(word: &str) -> bool {
@@ -351,11 +394,14 @@ fn take_json_value(args: &[String], i: &mut usize, key: &str, inline: Option<Str
     Ok(v.clone())
 }
 
-/// Adds a JSON object's keys to the parameters. Two `--json` objects can't give the same key.
+/// Adds a JSON object's keys to the parameters, spelled as the options spell them (`based-on-revision` is
+/// `based_on_revision`), so an option and the JSON can't both set one parameter. Two `--json` objects can't
+/// give the same key.
 fn merge(into: &mut Map<String, Value>, keys: &mut Vec<String>, v: Value) -> Result<(), ToolArgsError> {
     match v {
         Value::Object(m) => {
             for (k, v) in m {
+                let k = k.replace('-', "_");
                 if into.contains_key(&k) {
                     return Err(ToolArgsError::Conflict(k.replace('_', "-")));
                 }
@@ -558,6 +604,16 @@ mod tests {
         let inv = parse(pc, &["/tmp/a.com".into(), "--format".into(), "dos-com".into()]).unwrap();
         assert_eq!(inv.open_params["format"], "dos-com");
         assert!(inv.output_format.is_none());
+        // An open format and an output format are different options and may be given together...
+        let both: Vec<String> = ["/tmp/a.com", "--format", "dos-com", "--output-format", "json"].iter().map(|s| s.to_string()).collect();
+        let inv = parse(pc, &both).unwrap();
+        assert_eq!(inv.open_params["format"], "dos-com");
+        assert_eq!(inv.output_format.as_deref(), Some("json"));
+        // ...but each is still given once.
+        let twice_open: Vec<String> = ["/tmp/a.com", "--format", "dos-com", "--format", "raw-binary"].iter().map(|s| s.to_string()).collect();
+        assert!(parse(pc, &twice_open).is_err());
+        let twice_output: Vec<String> = ["/tmp/a.com", "--format", "text", "--output-format", "json"].iter().map(|s| s.to_string()).collect();
+        assert!(parse(pc, &twice_output).is_err());
         assert!(help(pc).contains("--entry-point"));
     }
 
@@ -654,6 +710,49 @@ mod tests {
     }
 
     #[test]
+    fn the_json_neighbours_of_an_option_conflict_too() {
+        // `--params` is the old name of `--json`: the same rule.
+        assert!(matches!(strict(&["--params", r#"{"limit":3}"#, "--limit", "4"]).unwrap_err(), ToolArgsError::Conflict(_)));
+        assert!(matches!(strict(&["--limit", "4", "--params", r#"{"limit":3}"#]).unwrap_err(), ToolArgsError::Conflict(_)));
+        assert!(matches!(strict(&["--params", "[1]"]).unwrap_err(), ToolArgsError::ParamsNotObject));
+        // A bare `--json` before a value that is JSON but not an object is refused, not read as a path, even
+        // with leading whitespace or a byte-order mark; a bare `--json` before a plain word is the format.
+        assert!(matches!(strict(&["--json", "  [1]"]).unwrap_err(), ToolArgsError::ParamsNotObject));
+        assert!(matches!(strict(&["--json", "\"x\""]).unwrap_err(), ToolArgsError::ParamsNotObject));
+        assert_eq!(strict(&["--json", "  {\"limit\":3}"]).unwrap().params, json!({"limit": 3}));
+        assert_eq!(strict(&["--json", "\u{feff}{\"limit\":3}"]).unwrap().params, json!({"limit": 3}));
+        let as_path = strict(&["--json", "/tmp/x"]).unwrap();
+        assert_eq!((as_path.params["path"].clone(), as_path.output_format.as_deref()), (json!("/tmp/x"), Some("json")));
+        // A JSON key spelled with dashes is the option's parameter, so it conflicts with the option in either order.
+        let r = Registry::with_all_tools();
+        let upd = r.get("core_plan_update").unwrap();
+        assert_eq!(parse(upd, &["--json".into(), r#"{"based-on-revision":3}"#.into()]).unwrap().params, json!({"based_on_revision": 3}));
+        assert!(matches!(
+            parse(upd, &["--json".into(), r#"{"based-on-revision":3}"#.into(), "--based-on-revision".into(), "4".into()]).unwrap_err(),
+            ToolArgsError::Conflict(_)
+        ));
+        assert!(matches!(
+            parse(upd, &["--based-on-revision".into(), "4".into(), "--json".into(), r#"{"based-on-revision":3}"#.into()]).unwrap_err(),
+            ToolArgsError::Conflict(_)
+        ));
+        assert!(matches!(parse(upd, &["--json".into(), r#"{"based-on-revision":3,"based_on_revision":4}"#.into()]).unwrap_err(), ToolArgsError::Conflict(_)));
+    }
+
+    #[test]
+    fn a_params_file_conflicts_with_an_option_in_either_order() {
+        let dir = std::env::temp_dir().join(format!("cany-cli-conflict-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("p.json");
+        std::fs::write(&f, r#"{"limit":3}"#).unwrap();
+        let at = format!("@{}", f.display());
+        let before = strict(&[at.as_str(), "--limit", "4"]);
+        let after = strict(&["--limit", "4", at.as_str()]);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(matches!(before.unwrap_err(), ToolArgsError::Conflict(_)));
+        assert!(matches!(after.unwrap_err(), ToolArgsError::Conflict(_)));
+    }
+
+    #[test]
     fn a_yes_no_option_alone_means_yes_and_leaves_the_next_word_alone() {
         assert_eq!(strict(&["--verbose", "somewhere"]).unwrap().params, json!({"verbose": true, "path": "somewhere"}));
         assert_eq!(strict(&["--verbose", "false"]).unwrap().params, json!({"verbose": false}));
@@ -665,5 +764,33 @@ mod tests {
     fn version_is_asked_for_like_help() {
         assert!(strict(&["--version"]).unwrap().version);
         assert!(strict(&["-V"]).unwrap().version);
+    }
+
+    #[test]
+    fn project_after_a_tool_is_taken_once_and_never_as_another_options_value() {
+        let inv = strict(&["--project", "p", "b"]).unwrap();
+        assert_eq!(inv.project.as_deref(), Some("p"));
+        assert_eq!(inv.params["path"], "b");
+        assert_eq!(strict(&["--project=q"]).unwrap().project.as_deref(), Some("q"));
+        // After `--` it is the tool's own argument.
+        assert!(strict(&["--", "--project", "x"]).unwrap().project.is_none());
+        for bad in [&["--project"][..], &["--project", "--compact"], &["--project="], &["--project", "a", "--project=b"], &["--limit", "--project", "p"]] {
+            assert!(strict(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn global_flags_after_a_tool_are_taken_once_and_never_as_another_options_value() {
+        assert!(strict(&["--deep", "--deep"]).is_err());
+        assert!(strict(&["--compact", "--compact"]).is_err());
+        assert!(strict(&["--limit", "--deep", "3"]).is_err());
+        assert!(strict(&["--limit", "--compact"]).is_err());
+        assert_eq!(strict(&["--deep", "--clean-room", "--allow-run", "--compact"]).unwrap().params, json!({}));
+        // A bare `--json` is the output format, and `--json` with parameters after it is the tool's.
+        assert_eq!(strict(&["--json", "--limit", "1"]).unwrap().params, json!({"limit": 1}));
+        assert_eq!(strict(&["--json", r#"{"limit":1}"#]).unwrap().params, json!({"limit": 1}));
+        // The output format and a bare `--json` both choose the output format, in either order.
+        assert!(matches!(strict(&["--json", "--format", "text"]).unwrap_err(), ToolArgsError::JsonAndFormat));
+        assert!(matches!(strict(&["--format", "text", "--json"]).unwrap_err(), ToolArgsError::JsonAndFormat));
     }
 }
