@@ -158,7 +158,15 @@ impl std::fmt::Debug for OpenAi {
             .field("api_key", &self.api_key.as_ref().map(|_| "<redacted>"))
             .field("model", &self.model)
             .field("extra_headers", &self.extra_headers.iter().map(|(name, _)| *name).collect::<Vec<_>>())
-            .finish_non_exhaustive()
+            .field("react", &self.react)
+            .field("auto_react", &self.auto_react)
+            .field("openrouter", &self.openrouter)
+            .field("stream_limit", &self.stream_limit)
+            .field("asks_window", &self.asks_window)
+            .field("answer_cap", &self.answer_cap)
+            .field("sends_effort", &self.sends_effort)
+            .field("on_this_network", &self.on_this_network)
+            .finish()
     }
 }
 
