@@ -2,7 +2,7 @@
 //! answered on the terminal, or automatically with `--unattended` (first choice; approvals are
 //! refused, so nothing outside the project happens without a person).
 
-use crate::{Cli, INTERRUPTED, Io, make_engine_in};
+use crate::{Cli, Io, make_engine_in};
 use clap::Args;
 use craft_anything_ai::rebuild::{self, RebuildRun, RunEvent, RunOptions};
 use craft_anything_ai::{AgentEvent, AiHub, BackendKind};
@@ -10,7 +10,6 @@ use craft_anything_engine::inbox::{Answer, Request, RequestKind};
 use craft_anything_engine::workspace::Workspace;
 use craft_anything_evidence::ToolError;
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 #[derive(Debug, Args)]
@@ -75,7 +74,7 @@ pub fn rebuild(io: &mut Io<'_>, cli: &Cli, a: &RebuildArgs) -> i32 {
 }
 
 /// Add the agent app this run asks for, or the first one found when no enabled AI can build.
-fn ensure_agent(io: &mut Io<'_>, hub: &AiHub, requested: Option<&str>) -> Result<(), ToolError> {
+fn ensure_agent(io: &mut Io<'_>, context: &crate::Context, hub: &AiHub, requested: Option<&str>) -> Result<(), ToolError> {
     let configured = hub.backends();
     // An enabled backend can build, so a run that names none needs no agent app.
     if requested.is_none() && configured.iter().any(|b| b.enabled) {
@@ -88,9 +87,15 @@ fn ensure_agent(io: &mut Io<'_>, hub: &AiHub, requested: Option<&str>) -> Result
     }
     // An explicit name may be an installed agent that isn't added yet: add only that one. With no
     // name, add the first agent found.
-    if let Some(d) = hub.detect().into_iter().find(|d| d.suggestion.kind == BackendKind::AgentCli && requested.is_none_or(|name| d.suggestion.name == name)) {
+    let report = context.detect_report(hub);
+    if let Some(d) = report.found.into_iter().find(|d| d.suggestion.kind == BackendKind::AgentCli && requested.is_none_or(|name| d.suggestion.name == name)) {
         errln!(io, "Using {} ({}).", d.suggestion.name, d.reason);
         hub.add_backend(d.suggestion, None)?;
+    } else {
+        // The agent may be there: say that a search for it gave no answer.
+        for left_out in report.left_out.iter().filter(|l| l.part.finds_agents()) {
+            errln!(io, "note: {}", left_out.message());
+        }
     }
     Ok(())
 }
@@ -110,7 +115,7 @@ fn run(io: &mut Io<'_>, cli: &Cli, a: &RebuildArgs) -> Result<bool, ToolError> {
     if a.generate_assets && a.continue_in.is_some() {
         return Err(ToolError::invalid("--generate-assets is for new projects.").with_remediation("Use project-assets-allow for an existing project."));
     }
-    ensure_agent(io, &hub, a.backend.as_deref())?;
+    ensure_agent(io, &cli.context, &hub, a.backend.as_deref())?;
     // Refuse an unknown or switched-off name before opening or making a project: a command that
     // can't build must not leave a new folder behind.
     if let Some(name) = a.backend.as_deref() {
@@ -144,7 +149,17 @@ fn run(io: &mut Io<'_>, cli: &Cli, a: &RebuildArgs) -> Result<bool, ToolError> {
                 (None, Some(d)) => Place::In(d),
                 (None, None) => Place::Projects,
             };
-            let ws = rebuild::project::new_project(&settings, &a.target, &a.request, place, a.build_with.as_deref(), a.generate_assets, a.backend.as_deref())?;
+            // Generated assets are paid from the person's keys: only the person turns them on, not
+            // a coding agent the app started (it runs this CLI with `AGENT_ENV` set).
+            let agent = std::env::var_os(craft_anything_engine::AGENT_ENV).is_some();
+            if agent && a.generate_assets {
+                errln!(
+                    io,
+                    "craft-anything-cli: --generate-assets is ignored: a coding agent started by Craft Anything is running this command, and only the person can turn on generated assets. The project starts with them off."
+                );
+            }
+            let generate_assets = a.generate_assets && !agent;
+            let ws = rebuild::project::new_project(&settings, &a.target, &a.request, place, a.build_with.as_deref(), generate_assets, a.backend.as_deref())?;
             if folder.is_some() {
                 engine.session().remember_project(&ws.root)?;
             }
@@ -176,7 +191,7 @@ fn run(io: &mut Io<'_>, cli: &Cli, a: &RebuildArgs) -> Result<bool, ToolError> {
     let mut ok = false;
     let mut line_open = false;
     loop {
-        if INTERRUPTED.load(Ordering::SeqCst) {
+        if cli.context.interrupt.is_set() {
             run.stop();
         }
         for e in run.poll() {
@@ -185,25 +200,7 @@ fn run(io: &mut Io<'_>, cli: &Cli, a: &RebuildArgs) -> Result<bool, ToolError> {
                     end_line(io, &mut line_open);
                     outln!(io, "[{}] {text}", step.label());
                 }
-                RunEvent::Agent(AgentEvent::TextDelta { text }) => {
-                    outp!(io, "{text}");
-                    line_open = !text.ends_with('\n');
-                }
-                RunEvent::Agent(AgentEvent::ToolStarted { tool, input, .. }) => {
-                    end_line(io, &mut line_open);
-                    outln!(io, "  · {}", rebuild::activity::describe(&tool, &input, &[]).words());
-                }
-                RunEvent::Agent(AgentEvent::Error { message, remediation, log }) => {
-                    end_line(io, &mut line_open);
-                    outln!(io, "  ! {message}");
-                    if let Some(r) = remediation {
-                        outln!(io, "{r}");
-                    }
-                    if let Some(l) = log {
-                        outln!(io, "  log: {}", l.display());
-                    }
-                }
-                RunEvent::Agent(_) => {}
+                RunEvent::Agent(e) => show_agent(io, &e, &mut line_open),
                 RunEvent::Note { shown, .. } => {
                     end_line(io, &mut line_open);
                     outln!(io, "  + {shown}");
@@ -216,11 +213,14 @@ fn run(io: &mut Io<'_>, cli: &Cli, a: &RebuildArgs) -> Result<bool, ToolError> {
                 RunEvent::Checked(c) => {
                     end_line(io, &mut line_open);
                     match c.similarity {
-                        Some(s) => outln!(io, "[Check {}] {s:.0}% alike — {}", c.round, c.note),
-                        None => outln!(io, "[Check {}] {}", c.round, c.note),
+                        Some(s) => outln!(io, "[Check {}] {s:.0}% alike — {}", c.shown_number(), c.note),
+                        None => outln!(io, "[Check {}] {}", c.shown_number(), c.note),
                     }
                 }
                 RunEvent::Preview(url) => outln!(io, "Preview: {url}"),
+                // Usage ordering is the app's business; the console has nothing to show for it.
+                RunEvent::UsageSaved { .. } => {}
+                RunEvent::TurnUsage { .. } => {}
                 RunEvent::Finished { ok: o, message, paused } => {
                     end_line(io, &mut line_open);
                     outln!(
@@ -244,6 +244,46 @@ fn run(io: &mut Io<'_>, cli: &Cli, a: &RebuildArgs) -> Result<bool, ToolError> {
         std::thread::sleep(Duration::from_millis(100));
     }
     Ok(ok)
+}
+
+/// Print one of the builder's events: what it says as it comes, each tool it starts, its errors,
+/// and the lines the project's activity log records for the rest (statuses and the end of each
+/// turn on stdout, the agent's own stderr on stderr), in the log's words. A tool's result and a
+/// permission the run answers itself are left to the log.
+fn show_agent(io: &mut Io<'_>, e: &AgentEvent, line_open: &mut bool) {
+    match e {
+        AgentEvent::TextDelta { text } => {
+            outp!(io, "{text}");
+            *line_open = !text.ends_with('\n');
+        }
+        AgentEvent::ToolStarted { tool, input, .. } => {
+            end_line(io, line_open);
+            outln!(io, "  · {}", rebuild::activity::describe(tool, input, &[]).words());
+        }
+        AgentEvent::Error { message, remediation, log } => {
+            end_line(io, line_open);
+            outln!(io, "  ! {message}");
+            if let Some(r) = remediation {
+                outln!(io, "{r}");
+            }
+            if let Some(l) = log {
+                outln!(io, "  log: {}", l.display());
+            }
+        }
+        _ => {
+            let Some((kind, words)) = rebuild::activity::agent_line(e) else { return };
+            let line = rebuild::activity::logged(&words);
+            if line.is_empty() {
+                return;
+            }
+            end_line(io, line_open);
+            match kind {
+                // A program's own stderr goes on stderr, on a line of its own where both reach one terminal.
+                rebuild::activity::LineKind::Output => errln!(io, "{line}"),
+                _ => outln!(io, "  - {line}"),
+            }
+        }
+    }
 }
 
 fn end_line(io: &mut Io<'_>, open: &mut bool) {
@@ -291,10 +331,71 @@ pub(crate) fn prompt_answer(io: &mut Io<'_>, context: &crate::Context, r: &Reque
                 None => Answer { text: Some(line), ..Default::default() },
             }
         }
+        // An approval with no kind of action (going past a spending limit) is only allowed once.
+        RequestKind::Approval if r.action.is_none() => {
+            outp!(io, "Allow? [y]es / [n]o: ");
+            let line = read_line(context).to_lowercase();
+            Answer { allow: Some(line.starts_with('y')), ..Default::default() }
+        }
         RequestKind::Approval => {
             outp!(io, "Allow? [y]es / [a]lways for this project / [n]o: ");
             let line = read_line(context).to_lowercase();
             Answer { allow: Some(line.starts_with('y') || line.starts_with('a')), always: line.starts_with('a'), ..Default::default() }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shown(events: &[AgentEvent]) -> (String, String) {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        {
+            let mut io = Io::new(&mut out, &mut err);
+            let mut open = false;
+            for e in events {
+                show_agent(&mut io, e, &mut open);
+            }
+        }
+        (String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
+    }
+
+    #[test]
+    fn a_status_is_printed_on_its_own_line_in_the_logs_words() {
+        let status = AgentEvent::Status { text: "Task T2's check already passes before it's built,\nso a self-test step takes its place.".into() };
+        let events = [AgentEvent::TextDelta { text: "Looking at it".into() }, status.clone()];
+        let (out, err) = shown(&events);
+        let Some((_, words)) = rebuild::activity::agent_line(&status) else { panic!("the log records a status") };
+        let line = rebuild::activity::logged(&words);
+        assert!(out.lines().any(|l| l.ends_with(&line)), "{out:?}");
+        assert!(out.starts_with("Looking at it\n"), "the builder's open line ends first: {out:?}");
+        assert!(err.is_empty());
+    }
+
+    #[test]
+    fn the_builders_words_alone_print_as_they_came() {
+        let events = [AgentEvent::TextDelta { text: "Built ".into() }, AgentEvent::TextDelta { text: "it.\nDone".into() }];
+        assert_eq!(shown(&events), ("Built it.\nDone".to_string(), String::new()));
+    }
+
+    #[test]
+    fn only_what_the_log_records_is_added_and_a_programs_stderr_stays_on_stderr() {
+        let quiet = [
+            AgentEvent::ToolFinished { call_id: "1".into(), tool: "Read".into(), ok: false, summary: "no such file".into(), evidence_id: None },
+            AgentEvent::ConsentNeeded { call_id: "2".into(), tool: "Bash".into(), title: "Run it".into(), explanation: String::new() },
+            AgentEvent::Raw { kind: craft_anything_ai::raw::RawKind::ToolResult, call_id: None, text: "everything".into() },
+            AgentEvent::Status { text: "  ".into() },
+        ];
+        assert_eq!(shown(&quiet), (String::new(), String::new()), "the CLI prints nothing the log leaves out, and no empty lines");
+
+        let turn =
+            AgentEvent::TurnDone { backend: "B".into(), input_tokens: 5, output_tokens: 7, tokens_unknown: false, cost_usd: None, cost_is_estimate: false };
+        let (out, err) = shown(&[AgentEvent::TextDelta { text: "Half".into() }, AgentEvent::Output { text: "warning: slow disk".into() }, turn.clone()]);
+        assert!(err.contains("warning: slow disk") && !out.contains("warning"), "{out:?} / {err:?}");
+        assert!(out.starts_with("Half\n"), "the builder's open line ends before its stderr: {out:?}");
+        let Some((_, words)) = rebuild::activity::agent_line(&turn) else { panic!("the log records a turn's end") };
+        assert!(out.contains(&rebuild::activity::logged(&words)), "{out:?}");
+        assert!(!out.contains("\n\n"), "no blank line after the stderr line: {out:?}");
     }
 }

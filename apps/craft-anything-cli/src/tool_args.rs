@@ -15,6 +15,8 @@ pub struct ToolInvocation {
     /// The output format asked for after the tool name (`--output-format`, or `--format` when the
     /// tool has no `format` option of its own).
     pub output_format: Option<String>,
+    /// `--project <folder>` after the tool name, for a tool with no `project` option of its own.
+    pub project: Option<String>,
     pub help: bool,
     /// `--version` or `-V`.
     pub version: bool,
@@ -57,6 +59,8 @@ pub enum ToolArgsError {
     UnknownFlag(String),
     #[error("{command} doesn't take another argument ({arg:?})")]
     ExtraArgument { command: String, arg: String },
+    #[error("--json (the output format) and --format both choose the output format; give one")]
+    JsonAndFormat,
 }
 
 /// `core_target_open` options a target tool accepts for its `<target-path>` (raw binaries, Deep pins).
@@ -214,6 +218,8 @@ pub fn parse(spec: &ToolSpec, schema: &Value, args: &[String]) -> Result<ToolInv
     let mut inv = ToolInvocation::default();
     let mut i = 0usize;
     let mut options_ended = false;
+    // A bare `--json` (the output format), to check against `--format` below.
+    let mut json_format = false;
     while let Some(a) = args.get(i) {
         i += 1;
         if options_ended {
@@ -232,10 +238,34 @@ pub fn parse(spec: &ToolSpec, schema: &Value, args: &[String]) -> Result<ToolInv
             inv.version = true;
             continue;
         }
+        // The global flags after a tool's name (the caller reads them to build the engine): each at most once,
+        // and never as another option's value (take_value refuses that). `--compact` is one unless the tool has
+        // a `compact` option of its own.
+        if matches!(a.as_str(), "--allow-run" | "--deep" | "--clean-room") || (a == "--compact" && !props.contains_key("compact")) {
+            once(&mut seen, &a[2..])?;
+            continue;
+        }
+        // A bare `--json` is the shorthand for `--format json`; with parameters after it, it is the tool's own.
+        if a == "--json" && !props.contains_key("json") && args.get(i).is_none_or(|n| !is_json_params(n)) {
+            once(&mut seen, "json-format")?;
+            json_format = true;
+            continue;
+        }
         let long = a.strip_prefix("--").map(|rest| match rest.split_once('=') {
             Some((k, v)) => (k.to_string(), Some(v.to_string())),
             None => (rest.to_string(), None),
         });
+        // `--project <folder>` (or `=`) for a tool with no `project` option of its own. Given once; the value
+        // is not another flag, and it is not empty.
+        if let Some((key, inline)) = long.as_ref().filter(|(k, _)| k == "project" && !props.contains_key("project")) {
+            once(&mut seen, "project")?;
+            let raw = take_value(args, &mut i, key, inline.clone())?;
+            if raw.is_empty() {
+                return Err(ToolArgsError::NeedsValue("project".into()));
+            }
+            inv.project = Some(raw);
+            continue;
+        }
         // The tool's parameters as JSON: `--json '{..}'`, `--json=@file.json`, `--json -`; `--params` is the old name.
         if let Some((key, inline)) = long.as_ref().filter(|(k, _)| (k == "json" || k == "params") && !props.contains_key(k)) {
             once(&mut seen, "json")?;
@@ -303,6 +333,9 @@ pub fn parse(spec: &ToolSpec, schema: &Value, args: &[String]) -> Result<ToolInv
             continue;
         }
         positionals.push(a.clone());
+    }
+    if json_format && inv.output_format.is_some() {
+        return Err(ToolArgsError::JsonAndFormat);
     }
     // An architecture or entry point only means something for a raw binary.
     if (inv.open_params.contains_key("architecture") || inv.open_params.contains_key("entry_point")) && !inv.open_params.contains_key("format") {
@@ -678,5 +711,33 @@ mod tests {
     fn version_is_asked_for_like_help() {
         assert!(strict(&["--version"]).unwrap().version);
         assert!(strict(&["-V"]).unwrap().version);
+    }
+
+    #[test]
+    fn project_after_a_tool_is_taken_once_and_never_as_another_options_value() {
+        let inv = strict(&["--project", "p", "b"]).unwrap();
+        assert_eq!(inv.project.as_deref(), Some("p"));
+        assert_eq!(inv.params["path"], "b");
+        assert_eq!(strict(&["--project=q"]).unwrap().project.as_deref(), Some("q"));
+        // After `--` it is the tool's own argument.
+        assert!(strict(&["--", "--project", "x"]).unwrap().project.is_none());
+        for bad in [&["--project"][..], &["--project", "--compact"], &["--project="], &["--project", "a", "--project=b"], &["--limit", "--project", "p"]] {
+            assert!(strict(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn global_flags_after_a_tool_are_taken_once_and_never_as_another_options_value() {
+        assert!(strict(&["--deep", "--deep"]).is_err());
+        assert!(strict(&["--compact", "--compact"]).is_err());
+        assert!(strict(&["--limit", "--deep", "3"]).is_err());
+        assert!(strict(&["--limit", "--compact"]).is_err());
+        assert_eq!(strict(&["--deep", "--clean-room", "--allow-run", "--compact"]).unwrap().params, json!({}));
+        // A bare `--json` is the output format, and `--json` with parameters after it is the tool's.
+        assert_eq!(strict(&["--json", "--limit", "1"]).unwrap().params, json!({"limit": 1}));
+        assert_eq!(strict(&["--json", r#"{"limit":1}"#]).unwrap().params, json!({"limit": 1}));
+        // The output format and a bare `--json` both choose the output format, in either order.
+        assert!(matches!(strict(&["--json", "--format", "text"]).unwrap_err(), ToolArgsError::JsonAndFormat));
+        assert!(matches!(strict(&["--format", "text", "--json"]).unwrap_err(), ToolArgsError::JsonAndFormat));
     }
 }

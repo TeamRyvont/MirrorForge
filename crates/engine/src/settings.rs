@@ -6,12 +6,83 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+/// Local bookkeeping for quiet desktop update checks, independent of user settings.
+#[derive(Default, Deserialize, Serialize)]
+pub struct StartupUpdateCache {
+    pub attempted_at: Option<u64>,
+    pub offer: Option<CachedUpdateOffer>,
+}
+
+/// Display metadata only; installer assets must come from a fresh release check.
+#[derive(Deserialize, Serialize)]
+pub struct CachedUpdateOffer {
+    pub tag: String,
+    pub page: String,
+}
+
+impl StartupUpdateCache {
+    pub fn load(path: &Path) -> Self {
+        std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+    }
+
+    pub fn save(&self, path: &Path) {
+        if let Ok(bytes) = serde_json::to_vec(self) {
+            let _ = craft_anything_platform::fs::write_atomic(path, &bytes);
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
     #[default]
     Beginner,
     Experienced,
+}
+
+/// How the desktop app draws its window, as the person chose in Settings. Only Windows reads it;
+/// elsewhere it is kept but changes nothing. `Automatic` tries DX12 first and moves on to the next
+/// renderer after a start that failed (the app's `renderer` module); the others always start with
+/// that renderer, unless a start with it failed to open the window. The words in config.toml are
+/// the app's own names for the renderers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum RendererChoice {
+    #[default]
+    Automatic,
+    /// DX12 on the graphics card.
+    Dx12,
+    /// DX12 with Windows' software renderer.
+    Warp,
+    Vulkan,
+    Gl,
+}
+
+impl RendererChoice {
+    /// Every choice, in the order Settings lists them.
+    pub const ALL: [RendererChoice; 5] = [RendererChoice::Automatic, RendererChoice::Dx12, RendererChoice::Warp, RendererChoice::Vulkan, RendererChoice::Gl];
+
+    /// Its word in config.toml and `settings_set`.
+    pub fn name(self) -> &'static str {
+        match self {
+            RendererChoice::Automatic => "automatic",
+            RendererChoice::Dx12 => "dx12",
+            RendererChoice::Warp => "warp",
+            RendererChoice::Vulkan => "vulkan",
+            RendererChoice::Gl => "gl",
+        }
+    }
+
+    /// What people read: in Settings, and in the app's start-failure dialog.
+    pub fn title(self) -> &'static str {
+        match self {
+            RendererChoice::Automatic => "Automatic",
+            RendererChoice::Dx12 => "DirectX 12",
+            RendererChoice::Warp => "Windows' software renderer",
+            RendererChoice::Vulkan => "Vulkan",
+            RendererChoice::Gl => "OpenGL",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,6 +168,11 @@ pub struct Settings {
     /// `system` (follow the system's light or dark appearance, the default), `studio` (dark) or
     /// `studio-light`.
     pub theme: String,
+    /// App zoom, independent of the OS display scale. Absent until explicitly set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ui_scale: Option<f32>,
+    /// How the desktop app draws its window on Windows; read when it starts.
+    pub renderer: RendererChoice,
     /// UI language (BCP 47), empty = system.
     pub language: String,
     pub first_run_done: bool,
@@ -118,6 +194,10 @@ pub struct Settings {
     /// (`native_window_capture` into capture/window.png). Off by default: it runs the person's
     /// program.
     pub runtime_study: bool,
+    /// Check quietly for a newer Craft Anything when the app opens, and say so on Home.
+    /// The requests carry no personal information, but their servers see network metadata such as the
+    /// public IP address; a failure is silent.
+    pub check_for_updates: bool,
     /// Recently opened projects and targets.
     pub recent: Vec<PathBuf>,
     /// Where new projects are created; `None` = `Documents/Craft Anything`.
@@ -164,7 +244,61 @@ pub struct BuildSettings {
     /// when the original has them too. Off by default: then only what the build makes worse
     /// than the original is flagged.
     pub a11y_floor: bool,
+    /// The spending limit a new project's builds start with (US dollars): what builds billed to an
+    /// API key may spend before the build stops and asks. `"none"` starts new projects with no
+    /// limit. Each project keeps its own once created; read it through
+    /// [`BuildSettings::spending_limit`].
+    #[serde(with = "limit_or_none")]
+    pub spending_limit_usd: Option<f64>,
+    /// The most minutes one of the builder's own shell commands may run when it asks for longer
+    /// (#2429). Read through [`BuildSettings::command_limit`], which holds it to 1 minute to 8 hours.
+    pub command_limit_minutes: u32,
+    /// A new project's first build waits on a card that names the limits it will use, with Start
+    /// and Change (R5.3). Turned off by that card's "use these for every new project"; then the
+    /// build's feed names them instead.
+    pub limits_before_first_build: bool,
 }
+
+/// An amount of dollars, or no limit. TOML has no null, so no limit is kept as the word `"none"`
+/// (a missing key is the default limit); null is read as no limit too, for a JSON caller.
+mod limit_or_none {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Stored {
+        Amount(f64),
+        Word(String),
+        Nothing(()),
+    }
+
+    /// A damaged amount (negative, or not a number) is saved as the default limit: JSON has no
+    /// NaN, and the null it would become reads as no limit.
+    pub fn serialize<S: Serializer>(limit: &Option<f64>, s: S) -> Result<S::Ok, S::Error> {
+        match limit {
+            Some(amount) if amount.is_finite() && *amount >= 0.0 => s.serialize_f64(*amount),
+            Some(_) => s.serialize_f64(crate::workspace::BUILD_BUDGET_USD),
+            None => s.serialize_str("none"),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
+        match Stored::deserialize(d)? {
+            Stored::Amount(amount) => Ok(Some(amount)),
+            Stored::Word(w) if w.trim().eq_ignore_ascii_case("none") => Ok(None),
+            Stored::Word(w) => Err(serde::de::Error::custom(format!("{w:?} isn't an amount of dollars or \"none\""))),
+            Stored::Nothing(()) => Ok(None),
+        }
+    }
+}
+
+/// How long one of the builder's own shell commands runs when it names no limit, unless the
+/// person's ceiling ([`BuildSettings::command_limit`]) is lower (#2429).
+pub const COMMAND_DEFAULT_LIMIT: Duration = Duration::from_secs(20 * 60);
+
+/// The minutes [`BuildSettings::command_limit_minutes`], or a project's own, may be: 1 minute to 8
+/// hours.
+pub const COMMAND_LIMIT_MINUTES: std::ops::RangeInclusive<u32> = 1..=480;
 
 impl Default for BuildSettings {
     fn default() -> Self {
@@ -176,6 +310,9 @@ impl Default for BuildSettings {
             picture_good_enough: None,
             parallel: 2,
             a11y_floor: false,
+            spending_limit_usd: Some(crate::workspace::BUILD_BUDGET_USD),
+            command_limit_minutes: 120,
+            limits_before_first_build: true,
         }
     }
 }
@@ -187,6 +324,30 @@ impl BuildSettings {
         let w: Vec<u32> = self.web_widths.iter().copied().filter(|w| (320..=3840).contains(w)).take(4).collect();
         if w.is_empty() { BuildSettings::default().web_widths } else { w }
     }
+
+    /// The spending limit for a new project; none: no limit. An amount that isn't a sensible
+    /// number (negative, or too large to be one) gives the built-in default, never no limit.
+    pub fn spending_limit(&self) -> Option<f64> {
+        self.spending_limit_usd.map(|l| if l.is_finite() && l >= 0.0 { l } else { crate::workspace::BUILD_BUDGET_USD })
+    }
+
+    /// The ceiling for one of the builder's own shell commands: `command_limit_minutes`, held to
+    /// 1 minute to 8 hours.
+    pub fn command_limit(&self) -> Duration {
+        command_ceiling(self.command_limit_minutes)
+    }
+
+    /// The ceiling for one of the builder's own shell commands in `project`: its own minutes when
+    /// it set them, else [`BuildSettings::command_limit`]; held to 1 minute to 8 hours either way.
+    /// Every place that runs or sets up a builder's shell takes its ceiling from here.
+    pub fn command_limit_for(&self, project: &crate::workspace::Manifest) -> Duration {
+        project.command_limit_minutes.map_or_else(|| self.command_limit(), command_ceiling)
+    }
+}
+
+/// `minutes` held to [`COMMAND_LIMIT_MINUTES`], as a time.
+fn command_ceiling(minutes: u32) -> Duration {
+    Duration::from_secs(u64::from(minutes.clamp(*COMMAND_LIMIT_MINUTES.start(), *COMMAND_LIMIT_MINUTES.end())) * 60)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -198,18 +359,44 @@ pub struct AssetSettings {
     /// The picture model, by its id in the asset table (`nano-banana-pro`, `flux-dev`…); `None` = the
     /// table's default.
     pub image_model: Option<String>,
+    /// The ComfyUI server pictures are made on when the picture model is `comfyui`.
+    pub comfyui: ComfyUiSettings,
 }
 
 impl Default for AssetSettings {
     fn default() -> Self {
-        AssetSettings { budget_usd: crate::workspace::ASSET_BUDGET_USD, image_model: None }
+        AssetSettings { budget_usd: crate::workspace::ASSET_BUDGET_USD, image_model: None, comfyui: ComfyUiSettings::default() }
     }
+}
+
+/// A ComfyUI server of the person's own: where it is, which checkpoint makes the pictures, and
+/// an optional API-format workflow file that replaces the built-in graph.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ComfyUiSettings {
+    /// `http://host:port`. Empty = not set up.
+    pub address: String,
+    /// The checkpoint's file name as the server lists it.
+    pub checkpoint: String,
+    /// A workflow exported in API format; `None` = the built-in text-to-image graph.
+    pub workflow: Option<String>,
 }
 
 impl AssetSettings {
     /// The budget for a new project; a negative or non-number value gives the built-in default.
     pub fn budget(&self) -> f64 {
         if self.budget_usd.is_finite() && self.budget_usd >= 0.0 { self.budget_usd } else { crate::workspace::ASSET_BUDGET_USD }
+    }
+
+    /// Pictures come from the person's own ComfyUI server: it's the picture model, with the same
+    /// two fields the asset tools need before they send anything (an address and a checkpoint).
+    pub fn comfyui_ready(&self) -> bool {
+        self.comfyui_chosen() && !self.comfyui.address.trim().is_empty() && !self.comfyui.checkpoint.trim().is_empty()
+    }
+
+    /// ComfyUI is the picture model, set up or not.
+    pub fn comfyui_chosen(&self) -> bool {
+        self.image_model.as_deref() == Some(craft_anything_engines::assets::comfyui::ID)
     }
 }
 
@@ -220,6 +407,8 @@ impl Default for Settings {
             mode: Mode::Beginner,
             deep_mode: false,
             theme: "system".into(),
+            ui_scale: None,
+            renderer: RendererChoice::Automatic,
             language: String::new(),
             first_run_done: false,
             engines: EngineSettings::default(),
@@ -228,6 +417,7 @@ impl Default for Settings {
             auto_mode: true,
             questions: None,
             runtime_study: false,
+            check_for_updates: true,
             recent: Vec::new(),
             projects_dir: None,
             project_folders: Vec::new(),
@@ -331,18 +521,36 @@ pub fn read_settings(text: &str) -> Result<Settings, String> {
     table.try_into::<Settings>().map_err(|e| e.to_string())
 }
 
-/// Where settings, logs and the engine store live: `CRAFT_ANYTHING_CONFIG_DIR`, then a portable
-/// `portable.txt` marker next to the executable, then the platform config dir.
+static CONFIG_DIR_OVERRIDE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Locks [`config_dir`] to an app-validated directory (such as a Nightly launch profile) for the
+/// lifetime of the process without mutating environment variables.
+pub fn set_config_dir_override(dir: PathBuf) -> Result<(), PathBuf> {
+    CONFIG_DIR_OVERRIDE.set(dir)
+}
+
+/// Where settings, logs and the engine store live: a process-locked override (Nightly profile),
+/// `CRAFT_ANYTHING_CONFIG_DIR`, then a portable `portable.txt` marker next to the executable,
+/// then the platform config dir.
 pub fn config_dir() -> PathBuf {
+    chosen_config_dir().unwrap_or_else(|| dirs::config_dir().map(|d| d.join("craft-anything")).unwrap_or_else(|| PathBuf::from(".craft-anything")))
+}
+
+/// [`config_dir`] when something other than the platform default chose it (a Nightly profile,
+/// `CRAFT_ANYTHING_CONFIG_DIR` or `portable.txt`), so per-user files such as the window's saved
+/// state can follow it instead of being shared with every other copy (#2893).
+pub fn chosen_config_dir() -> Option<PathBuf> {
+    if let Some(dir) = CONFIG_DIR_OVERRIDE.get() {
+        return Some(dir.clone());
+    }
     if let Some(dir) = std::env::var_os("CRAFT_ANYTHING_CONFIG_DIR") {
-        return PathBuf::from(dir);
+        return Some(PathBuf::from(dir));
     }
-    if let Some(exe_dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf))
-        && exe_dir.join("portable.txt").exists()
-    {
-        return exe_dir.join("CraftAnythingData");
-    }
-    dirs::config_dir().map(|d| d.join("craft-anything")).unwrap_or_else(|| PathBuf::from(".craft-anything"))
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+        .filter(|exe_dir| exe_dir.join("portable.txt").exists())
+        .map(|exe_dir| exe_dir.join("CraftAnythingData"))
 }
 
 impl Settings {
@@ -393,6 +601,17 @@ impl Settings {
 
     pub fn path() -> PathBuf {
         config_dir().join("config.toml")
+    }
+
+    /// The settings saved in `dir`'s config.toml now, as the next session started there would
+    /// read them, without changing anything (a broken file isn't set aside): the defaults when
+    /// there is none. `None` when it is there but can't be read or understood.
+    pub fn saved_in(dir: &Path) -> Option<Settings> {
+        match std::fs::read(dir.join("config.toml")) {
+            Ok(bytes) => std::str::from_utf8(&bytes).ok().and_then(|text| read_settings(text).ok()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && link_without_target(&dir.join("config.toml")).is_none() => Some(Settings::default()),
+            Err(_) => None,
+        }
     }
 
     /// Defaults standing in for a config.toml that is there but wasn't loaded; never saved over it.
@@ -580,9 +799,32 @@ impl Settings {
         }
     }
 
-    /// The Java runtime Ghidra runs on (`None`: let Ghidra find its own).
+    /// Whether the Ghidra folder set in Settings selects an install other than `launcher`. Once a
+    /// guided setup has `launcher` ready, that folder would still win the search, so it stops
+    /// selecting anything (the other copy stays on disk). `engines_install` and the app's own
+    /// dialog ask this, so both switch to the same install.
+    pub fn ghidra_folder_selects_other(&self, launcher: &Path) -> bool {
+        self.engines.ghidra.install_dir.is_some() && self.ghidra_launcher().as_deref() != Some(launcher)
+    }
+
+    /// The one verdict on Ghidra that every listing shows (`engines_list`, the Settings page, the
+    /// doctor, `Requires::Ghidra`): usable or not, found where, on which Java. All four take
+    /// theirs from here, so none can disagree with what Deep mode does. A test session
+    /// (`engines.only_configured`) keeps to the settings and the store, as everywhere here.
+    pub fn ghidra_status(&self) -> craft_anything_engines::ghidra::get::GhidraStatus {
+        craft_anything_engines::ghidra::get::status_limited(
+            self.engines.ghidra.install_dir.as_deref(),
+            self.engines.ghidra.java_home.as_deref(),
+            &self.engine_store_dir(),
+            !self.engines.only_configured,
+        )
+    }
+
+    /// The Java runtime Ghidra runs on (`None`: let Ghidra find its own). The floor follows the
+    /// Ghidra that would run: a kept 12.1.4 takes the managed Java 21 beside a Java 25.
     pub fn ghidra_java(&self) -> Option<PathBuf> {
-        craft_anything_engines::ghidra::get::java_home(self.engines.ghidra.java_home.as_deref(), &self.engine_store_dir())
+        let launcher = self.ghidra_launcher();
+        craft_anything_engines::ghidra::get::java_home(launcher.as_deref(), self.engines.ghidra.java_home.as_deref(), &self.engine_store_dir())
     }
 
     /// Where an external engine is on this computer, honouring every setting that can name one:
@@ -654,10 +896,25 @@ fn read_waiting(path: &Path, waits: &[Duration], mut read: impl FnMut(&Path) -> 
 #[cfg(test)]
 mod tests {
     #[test]
+    fn ui_scale_round_trips_without_migrating_older_settings() {
+        let old: super::Settings = toml::from_str("version = 1").unwrap();
+        assert_eq!(old.ui_scale, None);
+        assert!(!toml::to_string(&old).unwrap().contains("ui_scale"));
+
+        let saved = super::Settings { ui_scale: Some(1.5), ..old };
+        let reloaded: super::Settings = toml::from_str(&toml::to_string(&saved).unwrap()).unwrap();
+        assert_eq!(reloaded.ui_scale, Some(1.5));
+    }
+
+    #[test]
     fn build_settings_have_safe_widths_and_old_configs_get_defaults() {
         let b = BuildSettings { web_widths: vec![10, 1280, 99_999, 375, 200], ..BuildSettings::default() };
         assert_eq!(b.widths(), [1280, 375], "widths a capture can't take are dropped");
         assert_eq!(BuildSettings { web_widths: vec![], ..BuildSettings::default() }.widths(), [1440, 768, 390]);
+        // A command ceiling of none, or of a week, is held to 1 minute to 8 hours.
+        let limit = |command_limit_minutes| BuildSettings { command_limit_minutes, ..BuildSettings::default() }.command_limit();
+        assert!(limit(0) >= Duration::from_secs(60) && limit(0) <= limit(1), "{:?}", limit(0));
+        assert!(limit(10_000) <= Duration::from_secs(8 * 3600) && limit(10_000) >= limit(480), "{:?}", limit(10_000));
         let old: Settings = toml::from_str(
             "version = 1
 auto_mode = true
@@ -701,6 +958,54 @@ auto_mode = true
         assert!(!text.contains("only_configured"), "{text}");
         let loaded: Settings = toml::from_str(&text).unwrap();
         assert!(!loaded.engines.only_configured);
+    }
+
+    /// The one verdict, everywhere: `ghidra_status` and `engine_path` agree on whether Ghidra is
+    /// usable and where it is, so no listing can contradict the Settings page or Deep mode. (The
+    /// `engines_list` tool takes both from the same calls, so it cannot drift apart.)
+    #[test]
+    fn the_ghidra_verdict_is_the_same_in_every_listing() {
+        use craft_anything_engines::ghidra::get::GhidraState;
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Settings::default();
+        s.engines.store_dir = Some(dir.path().join("engines"));
+        s.engines.only_configured = true;
+        // Nothing set up: not found, and no listing claims otherwise.
+        assert_eq!(s.ghidra_status().state, GhidraState::NotFound, "{:?}", s.ghidra_status());
+        assert_eq!(s.engine_path("ghidra"), None);
+        // A managed 12.2 install with a good Java: ready, and both say the same launcher.
+        let launcher_name = if cfg!(windows) { "analyzeHeadless.bat" } else { "analyzeHeadless" };
+        let managed = dir.path().join("engines").join("ghidra").join("ghidra_12.2_PUBLIC").join("support");
+        std::fs::create_dir_all(&managed).unwrap();
+        std::fs::write(managed.join(launcher_name), "").unwrap();
+        let jdk = dir.path().join("jdk-25");
+        std::fs::create_dir_all(jdk.join("bin")).unwrap();
+        std::fs::write(jdk.join("bin").join(if cfg!(windows) { "java.exe" } else { "java" }), "").unwrap();
+        std::fs::write(jdk.join("release"), "JAVA_VERSION=\"25.0.1\"\n").unwrap();
+        s.engines.ghidra.java_home = Some(jdk);
+        let st = s.ghidra_status();
+        assert_eq!(st.state, GhidraState::Ready, "{st:?}");
+        assert_eq!(st.install.as_ref().map(|i| i.launcher.as_path()), s.engine_path("ghidra").as_deref());
+        // A Java too old for this release doesn't hide the launcher (a listing still says where
+        // Ghidra is), but the state says Deep mode can't use it yet.
+        let old = dir.path().join("jdk-21");
+        std::fs::create_dir_all(old.join("bin")).unwrap();
+        std::fs::write(old.join("bin").join(if cfg!(windows) { "java.exe" } else { "java" }), "").unwrap();
+        std::fs::write(old.join("release"), "JAVA_VERSION=\"21.0.5\"\n").unwrap();
+        s.engines.ghidra.java_home = Some(old);
+        let st = s.ghidra_status();
+        assert_eq!(st.state, GhidraState::JavaTooOld, "{st:?}");
+        assert!(s.engine_path("ghidra").is_some(), "the launcher is still listed");
+        // A kept legacy install stays usable and says its real version — in a store of its own:
+        // with 12.2 beside it, the newest version wins and the Java floor follows it.
+        s.engines.store_dir = Some(dir.path().join("legacy-engines"));
+        s.engines.ghidra.install_dir = None;
+        let legacy = dir.path().join("legacy-engines").join("ghidra").join("ghidra_12.1.4_PUBLIC").join("support");
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::write(legacy.join(launcher_name), "").unwrap();
+        let st = s.ghidra_status();
+        assert_eq!(st.state, GhidraState::Legacy, "{st:?}");
+        assert_eq!(st.install.as_ref().unwrap().version_hint.as_ref().map(|v| v.to_string()).as_deref(), Some("12.1.4"));
     }
 
     #[test]
@@ -1193,6 +1498,28 @@ default = "Claude Code"
         assert_eq!(Settings::load_from(&path), s);
         let odd: Settings = toml::from_str("[assets]\nbudget_usd = -3.0\n").unwrap();
         assert_eq!(odd.assets.budget(), 5.0, "a negative budget isn't used");
+    }
+
+    /// #399: new projects' build spending limit is on unless the person turned it off, and "no
+    /// limit" survives a save, though TOML has no null.
+    #[test]
+    fn the_build_spending_limit_is_on_by_default_and_no_limit_is_kept() {
+        let old: Settings = toml::from_str("mode = \"experienced\"\n").unwrap();
+        assert!(old.build.spending_limit().is_some(), "a config from before the setting gets a limit");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let off = crate::tools::setup_tools::with_setting(&Settings::default(), "build.spending_limit_usd", serde_json::Value::Null).unwrap();
+        off.save_to(&path).unwrap();
+        assert_eq!(Settings::load_from(&path).build.spending_limit(), None, "no limit is kept");
+        let raised = crate::tools::setup_tools::with_setting(&off, "build.spending_limit_usd", serde_json::json!(25)).unwrap();
+        raised.save_to(&path).unwrap();
+        assert_eq!(Settings::load_from(&path).build.spending_limit(), Some(25.0));
+        let odd: Settings = toml::from_str("[build]\nspending_limit_usd = -3.0\n").unwrap();
+        assert!(odd.build.spending_limit().is_some_and(|l| l >= 0.0), "a damaged amount is never no limit");
+        // Changing any setting goes through JSON, which has no NaN: a damaged amount stays a limit.
+        let nan: Settings = toml::from_str("[build]\nspending_limit_usd = nan\n").unwrap();
+        let changed = crate::tools::setup_tools::with_setting(&nan, "auto_mode", serde_json::json!(false)).unwrap();
+        assert!(changed.build.spending_limit().is_some_and(|l| l >= 0.0), "{:?}", changed.build.spending_limit_usd);
     }
 
     #[test]

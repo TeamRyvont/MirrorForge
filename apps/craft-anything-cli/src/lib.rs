@@ -28,7 +28,39 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-pub static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+/// Whether Ctrl-C was pressed during a run. Each run reads the one in its [`Context`], so an
+/// interrupt belongs to the invocation it was sent to. The default is the process's own, which
+/// the binary's Ctrl-C handler sets; a host or a test that wants its own gives a fresh one.
+#[derive(Debug, Clone)]
+pub struct Interrupt(Arc<AtomicBool>);
+
+impl Interrupt {
+    /// A flag of its own, not set.
+    pub fn new() -> Self {
+        Self(Arc::new(AtomicBool::new(false)))
+    }
+
+    /// The process's flag: what the binary's Ctrl-C handler sets and a default [`Context`] reads.
+    pub fn process() -> Self {
+        static PROCESS: std::sync::LazyLock<Interrupt> = std::sync::LazyLock::new(Interrupt::new);
+        PROCESS.clone()
+    }
+
+    /// Mark the run as interrupted; true when it already was.
+    pub fn signal(&self) -> bool {
+        self.0.swap(true, Ordering::SeqCst)
+    }
+
+    pub fn is_set(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+impl Default for Interrupt {
+    fn default() -> Self {
+        Self::process()
+    }
+}
 
 #[derive(Debug, Parser)]
 #[command(
@@ -65,9 +97,10 @@ pub struct Cli {
     /// Print JSON on one line instead of indented.
     #[arg(long, global = true)]
     pub compact: bool,
-    /// Print the log on stderr at this level and above. Written before the command name.
-    #[arg(long, value_enum, ignore_case = true, env = "CRAFT_ANYTHING_LOG", value_name = "LEVEL")]
-    pub log: Option<LogLevel>,
+    /// Print the log on stderr at this level and above. Written before the command name. A value
+    /// is checked after parsing (`mcp` and the builder hook only warn about a bad variable).
+    #[arg(long, value_parser = LogValue, env = "CRAFT_ANYTHING_LOG", value_name = "LEVEL")]
+    pub log: Option<String>,
     #[command(subcommand)]
     pub command: Command,
 }
@@ -177,24 +210,102 @@ impl LogLevel {
     }
 }
 
-/// Send the log to stderr at `level`. The logger is process-wide, so only the first call in a
-/// process sets it.
-fn init_logging(level: Option<LogLevel>) {
-    struct Stderr(log::LevelFilter);
-    impl log::Log for Stderr {
-        fn enabled(&self, m: &log::Metadata<'_>) -> bool {
-            m.level() <= self.0
-        }
-        fn log(&self, r: &log::Record<'_>) {
-            if self.enabled(r.metadata()) {
-                eprintln!("[{}] {}: {}", r.level(), r.target(), r.args());
-            }
-        }
-        fn flush(&self) {}
+/// The levels `--log` lists in `--help` and the completions. Any text is accepted at parse time: the
+/// value is checked afterwards, where it is known whether it came from the flag or from the
+/// variable, and which command it is for.
+#[derive(Debug, Clone, Copy)]
+struct LogValue;
+
+impl clap::builder::TypedValueParser for LogValue {
+    type Value = String;
+
+    fn parse_ref(&self, _: &clap::Command, _: Option<&clap::Arg>, value: &std::ffi::OsStr) -> Result<String, clap::Error> {
+        Ok(value.to_string_lossy().into_owned())
     }
-    let level = level.unwrap_or(LogLevel::Off).filter();
-    if level != log::LevelFilter::Off && log::set_logger(Box::leak(Box::new(Stderr(level)))).is_ok() {
-        log::set_max_level(level);
+
+    fn possible_values(&self) -> Option<Box<dyn Iterator<Item = clap::builder::PossibleValue> + '_>> {
+        Some(Box::new(<LogLevel as clap::ValueEnum>::value_variants().iter().filter_map(clap::ValueEnum::to_possible_value)))
+    }
+}
+
+/// `--log`'s level, from the flag or from `CRAFT_ANYTHING_LOG`. An empty variable is unset
+/// (RFC-0018 rule 1.7). `Err` is the message to print: a bad variable is named by the variable,
+/// since the person never typed the flag.
+fn resolve_log(matches: &clap::ArgMatches) -> Result<Option<LogLevel>, String> {
+    let Some(value) = matches.get_one::<String>("log") else { return Ok(None) };
+    let from_env = matches.value_source("log") == Some(clap::parser::ValueSource::EnvVariable);
+    if from_env && value.trim().is_empty() {
+        return Ok(None);
+    }
+    let valid = || {
+        <LogLevel as clap::ValueEnum>::value_variants()
+            .iter()
+            .filter_map(clap::ValueEnum::to_possible_value)
+            .map(|v| v.get_name().to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    match <LogLevel as clap::ValueEnum>::from_str(value, true) {
+        Ok(level) => Ok(Some(level)),
+        Err(_) if from_env => Err(format!("CRAFT_ANYTHING_LOG: invalid value '{value}' (expected one of {})", valid())),
+        Err(_) => Err(format!("invalid value '{value}' for '--log <LEVEL>' (expected one of {})", valid())),
+    }
+}
+
+/// The log sink of the binary: standard error of the process, at a level that can change.
+struct ProcessLog(std::sync::atomic::AtomicUsize);
+
+impl ProcessLog {
+    const fn new() -> Self {
+        Self(std::sync::atomic::AtomicUsize::new(0))
+    }
+
+    fn set(&self, level: log::LevelFilter) {
+        self.0.store(level as usize, Ordering::SeqCst);
+    }
+
+    fn level(&self) -> usize {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+impl log::Log for ProcessLog {
+    fn enabled(&self, m: &log::Metadata<'_>) -> bool {
+        (m.level() as usize) <= self.level()
+    }
+
+    fn log(&self, r: &log::Record<'_>) {
+        if self.enabled(r.metadata()) {
+            eprintln!("[{}] {}: {}", r.level(), r.target(), r.args());
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+static PROCESS_LOG: ProcessLog = ProcessLog::new();
+/// Installs [`PROCESS_LOG`] once. A call that finds the install under way waits for it, so each
+/// call then sets its level on the logger that is there.
+static PROCESS_LOG_INSTALL: std::sync::Once = std::sync::Once::new();
+/// Whether this process's logger is [`PROCESS_LOG`] (not one a host installed first).
+static PROCESS_LOG_INSTALLED: AtomicBool = AtomicBool::new(false);
+
+/// Send the log to the process's standard error at `level` (the log is process-wide, so this is
+/// the binary's job: an embedding host sets [`Context::host_owns_logging`] and keeps its own). A
+/// later call changes the level, `Off` included. If another logger was installed first, the log
+/// stays with it and its level is left alone.
+fn init_logging(level: Option<LogLevel>) {
+    let filter = level.unwrap_or(LogLevel::Off).filter();
+    PROCESS_LOG.set(filter);
+    if filter != log::LevelFilter::Off {
+        PROCESS_LOG_INSTALL.call_once(|| {
+            if log::set_logger(&PROCESS_LOG).is_ok() {
+                PROCESS_LOG_INSTALLED.store(true, Ordering::SeqCst);
+            }
+        });
+    }
+    if PROCESS_LOG_INSTALLED.load(Ordering::SeqCst) {
+        log::set_max_level(filter);
     }
 }
 
@@ -228,6 +339,17 @@ pub struct Context {
     /// What standard input holds, for the commands that read answers or a key from it; `None`:
     /// the real standard input.
     pub stdin: Option<Stdin>,
+    /// What a search of this computer for AIs (keys, local servers, coding-agent apps) finds; `None`:
+    /// search. A test gives a fixed answer, so what it checks does not depend on what is installed.
+    pub detected: Option<craft_anything_ai::detect::Detection>,
+    /// Ctrl-C for this run: the process's own by default, which the binary signals. A host that
+    /// runs several commands gives each its own, so one's interrupt does not end the next.
+    pub interrupt: Interrupt,
+    /// Leave the log to the host. By default `--log` / `CRAFT_ANYTHING_LOG` install a logger that
+    /// writes to the process's standard error, the way the binary always did; an embedding host
+    /// that has its own logger (or wants its diagnostics elsewhere) sets this, and the value is
+    /// still checked but no logger is installed or changed.
+    pub host_owns_logging: bool,
 }
 
 /// A fixed standard input, read once from the front.
@@ -298,6 +420,19 @@ impl Context {
         }
     }
 
+    /// What there is to add, and what a search could not answer: the fixed answer if one was
+    /// given, else a search of this computer; either way without what `hub` already has set up.
+    pub fn detect_report(&self, hub: &craft_anything_ai::AiHub) -> craft_anything_ai::detect::Detection {
+        match &self.detected {
+            Some(fixed) => {
+                let mut report = fixed.clone();
+                report.found = craft_anything_ai::leave_out_set_up(report.found, &hub.backends());
+                report
+            }
+            None => hub.detect_report(),
+        }
+    }
+
     /// An AI hub over `engine`, with this run's settings file and keys.
     pub fn hub(&self, engine: Arc<Engine>) -> craft_anything_ai::AiHub {
         match &self.config_dir {
@@ -326,7 +461,9 @@ pub fn make_engine_in(context: &Context, project: Option<&Path>, deep_for_run: O
         }
         None => Session::new(Settings::load()),
     };
-    session.deep_for_run = deep_for_run;
+    // A coding agent the app started runs in the mode its run was started in (see `deep_refusal_notice`).
+    let agent_env = std::env::var_os(craft_anything_engine::AGENT_ENV);
+    session.deep_for_run = craft_anything_engine::cli_run_mode(agent_env.as_deref(), deep_for_run).deep_for_run;
     if let Some(dir) = project {
         session.open_project(open_or_create_project(dir)?)?;
     }
@@ -356,47 +493,90 @@ fn caller() -> Caller {
     if std::env::var_os(craft_anything_engine::AGENT_ENV).is_some() { Caller::Agent } else { Caller::Cli }
 }
 
-/// A cancel token that trips on Ctrl-C.
-pub fn interrupt_token() -> CancelToken {
-    let token = CancelToken::default();
-    let t = token.clone();
-    let _ = std::thread::Builder::new().name("ctrl-c-watch".into()).spawn(move || {
-        while !INTERRUPTED.load(Ordering::SeqCst) {
-            std::thread::sleep(std::time::Duration::from_millis(50));
+/// Whether `--allow-run`, when `asked` for, holds for `caller`. It is the person's OK for tools that
+/// run code or change this computer, so a coding agent running this CLI can't give it to itself: for
+/// an agent the flag does nothing, and the agent is told so on stderr.
+fn allow_run_for(io: &mut Io<'_>, caller: Caller, asked: bool) -> bool {
+    if asked && caller == Caller::Agent {
+        errln!(
+            io,
+            "craft-anything-cli: --allow-run is ignored: a coding agent started by Craft Anything is running this command, and only the person can allow tools that run code or change this computer. Ask the person to approve it in the app, or to run the command themselves."
+        );
+        return false;
+    }
+    asked
+}
+
+/// Tells a coding agent Craft Anything started, on stderr, that `--deep` is ignored: its run stays in
+/// Clean room. Said once per command by the caller that parsed the `--deep`.
+fn deep_refusal_notice(io: &mut Io<'_>, asked: Option<bool>) {
+    let agent_env = std::env::var_os(craft_anything_engine::AGENT_ENV);
+    if craft_anything_engine::cli_run_mode(agent_env.as_deref(), asked).deep_refused {
+        errln!(
+            io,
+            "craft-anything-cli: --deep is ignored: a coding agent started by Craft Anything is running this command in a Clean room run, so it stays in Clean room. The person can start a Deep run in the app."
+        );
+    }
+}
+
+/// A cancel token that trips on Ctrl-C of this run, and the thread that watches for it. The thread
+/// ends when this is dropped (a command returning, by whatever path), so a host that runs many
+/// commands does not collect watchers.
+pub struct InterruptWatch {
+    token: CancelToken,
+    stop: Option<std::sync::mpsc::Sender<()>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl std::ops::Deref for InterruptWatch {
+    type Target = CancelToken;
+
+    fn deref(&self) -> &CancelToken {
+        &self.token
+    }
+}
+
+impl Drop for InterruptWatch {
+    fn drop(&mut self) {
+        // Dropping the sender wakes the watcher at once.
+        drop(self.stop.take());
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
         }
-        t.cancel();
+    }
+}
+
+/// Tell the user Ctrl-C won't cancel because the watcher thread couldn't start. Best effort.
+fn report_watcher_failure(io: &mut Io<'_>, e: &std::io::Error) {
+    io.warning(format!("couldn't start the Ctrl-C watcher, so Ctrl-C won't cancel: {e}"));
+}
+
+pub fn interrupt_token(io: &mut Io<'_>, context: &Context) -> InterruptWatch {
+    let token = CancelToken::default();
+    let (stop, stopped) = std::sync::mpsc::channel::<()>();
+    let (t, interrupt) = (token.clone(), context.interrupt.clone());
+    let spawned = std::thread::Builder::new().name("ctrl-c-watch".into()).spawn(move || {
+        while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = stopped.recv_timeout(std::time::Duration::from_millis(50)) {
+            if interrupt.is_set() {
+                t.cancel();
+                break;
+            }
+        }
     });
-    token
+    let thread = match spawned {
+        Ok(thread) => Some(thread),
+        // Without the watcher, Ctrl-C can't cancel this command; say so, and carry on.
+        Err(e) => {
+            report_watcher_failure(io, &e);
+            None
+        }
+    };
+    InterruptWatch { token, stop: Some(stop), thread }
 }
 
-/// The clap command: what `--help`, the completions and the man pages are made of. An empty
-/// variable counts as unset (RFC-0018 rule 1.7), where clap would hand its empty value on.
+/// The clap command: what `--help`, the completions and the man pages are made of.
 pub fn command() -> clap::Command {
-    fn blank_envs(command: clap::Command) -> clap::Command {
-        command
-            .mut_args(|arg| {
-                let blank = arg.get_env().and_then(std::env::var_os).is_some_and(|v| v.to_str().is_some_and(|v| v.trim().is_empty()));
-                if blank { arg.env(None::<&str>) } else { arg }
-            })
-            .mut_subcommands(blank_envs)
-    }
-    blank_envs(<Cli as clap::CommandFactory>::command())
-}
-
-/// A bad value that came from `CRAFT_ANYTHING_LOG`, not from the command line, is reported under the
-/// variable's name (RFC-0018 rule 1.7): the person never typed the flag.
-fn env_value_error(e: &clap::Error, args: &[OsString]) -> Option<String> {
-    use clap::error::{ContextKind, ErrorKind};
-    if !matches!(e.kind(), ErrorKind::InvalidValue) {
-        return None;
-    }
-    let arg = e.get(ContextKind::InvalidArg)?.to_string();
-    if !arg.starts_with("--log") || args.iter().any(|a| a.to_str().is_some_and(|a| a == "--log" || a.starts_with("--log="))) {
-        return None;
-    }
-    let value = e.get(ContextKind::InvalidValue)?;
-    let valid = e.get(ContextKind::ValidValue).map(ToString::to_string).unwrap_or_default();
-    Some(format!("CRAFT_ANYTHING_LOG: invalid value '{value}' (expected one of {valid})"))
+    <Cli as clap::CommandFactory>::command()
 }
 
 /// Run the command line `args` (the program name first), writing results to `out` and errors,
@@ -411,41 +591,64 @@ where
 }
 
 /// [`run`] over `context`: the same command line, with state kept where the context says.
+///
+/// `mcp` serves the process's own standard input and output (the binary's), so it is refused when
+/// the context gives a fixed input instead.
 pub fn run_in<I, T>(args: I, out: &mut dyn Write, err: &mut dyn Write, context: Context) -> i32
 where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
 {
-    let mut io = Io { out, err, pretty: true };
+    let mut io = Io::new(out, err);
+    let interrupt = context.interrupt.clone();
     let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
-    let matches = match command().try_get_matches_from(&args) {
+    let code = run_args(&mut io, &args, context);
+    // Output the caller was meant to get is missing: not a success, whatever the command thought.
+    let code = if code == 0 && io.failed() { 1 } else { code };
+    if interrupt.is_set() { 130 } else { code }
+}
+
+fn run_args(io: &mut Io<'_>, args: &[OsString], context: Context) -> i32 {
+    let matches = match command().try_get_matches_from(args) {
         Ok(m) => m,
         Err(e) if !e.use_stderr() => {
             io.raw(&e.render().to_string());
             return 0;
         }
         Err(e) => {
-            match env_value_error(&e, &args) {
-                Some(named) => io.error(named),
-                None => {
-                    let _ = io.err.write_all(e.render().to_string().as_bytes());
-                }
-            }
+            io.err_raw(&e.render().to_string());
             return 2;
         }
     };
     let mut cli = match <Cli as clap::FromArgMatches>::from_arg_matches(&matches) {
         Ok(c) => c,
         Err(e) => {
-            let _ = io.err.write_all(e.render().to_string().as_bytes());
+            io.err_raw(&e.render().to_string());
             return 2;
         }
     };
+    // A bad `CRAFT_ANYTHING_LOG` must not stop what runs unattended: the MCP server and the hook
+    // that runs after every tool call of a builder carry on, with logging off. Everywhere else,
+    // and for a bad `--log`, it is a usage error.
+    let log = match resolve_log(&matches) {
+        Ok(level) => level,
+        Err(message)
+            if matches!(matches.subcommand_name(), Some("mcp" | "builder-notes"))
+                && matches.value_source("log") == Some(clap::parser::ValueSource::EnvVariable) =>
+        {
+            io.warning(format!("{message}; logging stays off"));
+            None
+        }
+        Err(message) => return usage(io, UsageError::Log(message)),
+    };
     cli.context = context;
     io.pretty = !cli.compact;
-    init_logging(cli.log);
-    let code = dispatch(&mut io, cli);
-    if INTERRUPTED.load(Ordering::SeqCst) { 130 } else { code }
+    cli.allow_run = allow_run_for(io, caller(), cli.allow_run);
+    deep_refusal_notice(io, cli.deep_for_run());
+    if !cli.context.host_owns_logging {
+        init_logging(log);
+    }
+    dispatch(io, cli)
 }
 
 #[cfg(test)]
@@ -463,6 +666,11 @@ fn dispatch(io: &mut Io<'_>, cli: Cli) -> i32 {
             0
         }
         Command::Mcp { all_tools, restricted, allow_web, allow_capture, inbox, targets } => {
+            // The server reads the process's standard input and answers on its standard output
+            // (the binary's, protocol only): a given input would be ignored and the real one waited on.
+            if cli.context.stdin.is_some() {
+                return usage(io, UsageError::McpNeedsProcessStdio);
+            }
             let engine = match make_engine_in(&cli.context, cli.project.as_deref(), cli.deep_for_run()) {
                 Ok(e) => e,
                 Err(e) => {
@@ -618,7 +826,7 @@ fn triage(io: &mut Io<'_>, cli: &Cli, path: &str, f: Format) -> i32 {
         Ok(e) => e,
         Err(e) => return fail(io, &e, f),
     };
-    let cancel = interrupt_token();
+    let cancel = interrupt_token(io, &cli.context);
     let tool = ["core_target_triage", "core_overview_show"].into_iter().find(|t| engine.registry().get(t).is_some());
     let r = with_target(&engine, cli, &cancel, path, &Default::default(), || match tool {
         Some(t) => engine.call(t, json!({}), call_options(cli, &cancel)),
@@ -644,7 +852,7 @@ fn report(io: &mut Io<'_>, cli: &Cli, path: Option<&str>, format: &str, out_file
         Ok(e) => e,
         Err(e) => return fail(io, &e, f),
     };
-    let cancel = interrupt_token();
+    let cancel = interrupt_token(io, &cli.context);
     // The report tool writes the file itself when given an absolute path; otherwise it returns the
     // text and we print it (raw, so the Markdown/HTML is usable directly).
     let out_abs = match out_file {
@@ -678,76 +886,40 @@ fn report(io: &mut Io<'_>, cli: &Cli, path: Option<&str>, format: &str, out_file
     }
 }
 
-/// Takes `--project <folder>` (or `--project=<folder>`) out of a tool's arguments, up to a `--`. It may be
-/// given once, and its value is not another flag.
-fn take_project(args: &mut Vec<String>) -> Result<Option<PathBuf>, UsageError> {
-    let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
-    let mut found = None;
-    let mut i = 0;
-    while i < end.min(args.len()) {
-        let (len, value) = match args[i].as_str() {
-            "--project" => match args.get(i + 1) {
-                Some(v) if i + 1 < end && !v.starts_with('-') => (2, v.clone()),
-                _ => return Err(UsageError::ProjectNeedsFolder),
-            },
-            a if a.starts_with("--project=") => (1, a["--project=".len()..].to_string()),
-            _ => {
-                i += 1;
-                continue;
-            }
-        };
-        if found.is_some() {
-            return Err(tool_args::ToolArgsError::Duplicate("project".into()).into());
-        }
-        if value.is_empty() {
-            return Err(UsageError::ProjectNeedsFolder);
-        }
-        found = Some(PathBuf::from(value));
-        args.drain(i..i + len);
-    }
-    Ok(found)
-}
-
+/// Runs `craft-anything-cli <tool> [options] [arguments]`. The global flags written after the tool's name are
+/// read first, so the engine is built with them; tool_args then checks every word against the tool's schema
+/// (and takes `--project`, and a bare `--json`, itself) before anything runs.
 fn tool(io: &mut Io<'_>, cli: &Cli, args: &[String], f: Format) -> i32 {
     let Some((name, rest)) = args.split_first() else { return usage(io, UsageError::MissingCommand) };
-    // Global flags written after the tool name land here; pick them out, each at most once, up to
-    // a `--` (after which everything is the tool's). `--format` and `--project` are left to
-    // tool_args when the tool has an option of that name (`project-show --project <folder>`);
-    // otherwise they're the global flags.
     let mut f = f;
-    let (mut allow_run, mut deep, mut clean_room, mut compact) = (cli.allow_run, cli.deep, cli.clean_room, cli.compact);
-    let mut seen = Vec::new();
-    let mut rest_args = Vec::new();
+    let (mut allow_run_after, mut deep, mut clean_room, mut compact_after) = (false, cli.deep, cli.clean_room, false);
     let mut it = rest.iter().peekable();
     while let Some(a) = it.next() {
-        let step = match a.as_str() {
-            "--" => {
-                rest_args.push(a.clone());
-                rest_args.extend(it.by_ref().cloned());
-                break;
-            }
-            "--allow-run" => tool_args::once(&mut seen, "allow-run").map(|()| allow_run = true),
-            "--deep" => tool_args::once(&mut seen, "deep").map(|()| deep = true),
-            "--clean-room" => tool_args::once(&mut seen, "clean-room").map(|()| clean_room = true),
-            "--compact" => tool_args::once(&mut seen, "compact").map(|()| compact = true),
-            // Bare, `--json` is the shorthand for `--format json`; with parameters after it (`{`,
-            // `@file` or `-`) it is the tool's own `--json` parameters, which tool_args reads.
-            "--json" if it.peek().is_none_or(|n| !tool_args::is_json_params(n)) => tool_args::once(&mut seen, "json-format").map(|()| f = Format::Json),
-            _ => {
-                rest_args.push(a.clone());
-                Ok(())
-            }
-        };
-        if let Err(e) = step {
-            return usage(io, e);
+        match a.as_str() {
+            "--" => break,
+            "--allow-run" => allow_run_after = true,
+            "--deep" => deep = true,
+            "--clean-room" => clean_room = true,
+            "--compact" => compact_after = true,
+            // Bare, `--json` is the shorthand for `--format json`; with parameters after it (`{`, `@file` or
+            // `-`) it is the tool's own `--json`, which tool_args reads.
+            "--json" if it.peek().is_none_or(|n| !tool_args::is_json_params(n)) => f = Format::Json,
+            _ => {}
         }
     }
-    io.pretty = !compact;
     // The engine first (tools from higher layers are only known through it), with the project
     // given before the tool name.
     if deep && clean_room {
         return usage(io, UsageError::DeepAndCleanRoom);
     }
+    // The flags given before the tool name were settled by `run_args`; these came after it.
+    if deep && !cli.deep {
+        deep_refusal_notice(io, Some(true));
+    }
+    let allow_run = cli.allow_run || allow_run_for(io, caller(), allow_run_after);
+    // `--compact` after the tool name is the global flag too, unless the tool has an option of that
+    // name (settled below). Set now, so that an engine that fails to start prints compact as well.
+    io.pretty = !(cli.compact || compact_after);
     let mut cli = Cli {
         format: f,
         json: false,
@@ -755,11 +927,12 @@ fn tool(io: &mut Io<'_>, cli: &Cli, args: &[String], f: Format) -> i32 {
         allow_run,
         deep,
         clean_room,
-        compact,
-        log: cli.log,
+        compact: cli.compact,
+        log: cli.log.clone(),
         command: Command::Commands,
         context: cli.context.clone(),
     };
+    let project_before = cli.project.clone();
     let mut engine = match make_engine_in(&cli.context, cli.project.as_deref(), cli.deep_for_run()) {
         Ok(e) => e,
         Err(e) => return fail(io, &e, f),
@@ -768,23 +941,8 @@ fn tool(io: &mut Io<'_>, cli: &Cli, args: &[String], f: Format) -> i32 {
         return usage(io, UsageError::UnknownCommand(name.clone()));
     };
     let schema = engine.registry().input_schema(&spec);
-    let project_before = cli.project.clone();
-    let tool_has_project = schema.pointer("/properties/project").is_some();
-    if !tool_has_project {
-        match take_project(&mut rest_args) {
-            Ok(Some(dir)) => cli.project = Some(dir),
-            Ok(None) => {}
-            Err(e) => return usage(io, e),
-        }
-    }
-    if !tool_has_project && cli.project.as_deref() != project_before.as_deref() {
-        engine = match make_engine_in(&cli.context, cli.project.as_deref(), cli.deep_for_run()) {
-            Ok(e) => e,
-            Err(e) => return fail(io, &e, f),
-        };
-    }
-    let cli = &cli;
-    let rest = rest_args.as_slice();
+    let takes_compact = schema.pointer("/properties/compact").is_some();
+    io.pretty = !(cli.compact || (compact_after && !takes_compact));
     let inv = match tool_args::parse(&spec, &schema, rest) {
         Ok(i) => i,
         Err(e) => return usage(io, e),
@@ -793,17 +951,28 @@ fn tool(io: &mut Io<'_>, cli: &Cli, args: &[String], f: Format) -> i32 {
         io.line(&format!("craft-anything-cli {} {}", spec.cli_name(), env!("CARGO_PKG_VERSION")));
         return 0;
     }
+    if inv.help {
+        io.line(&tool_args::help(&spec, &schema));
+        return 0;
+    }
     if let Some(v) = &inv.output_format {
         match <Format as clap::ValueEnum>::from_str(v, true) {
             Ok(v) => f = v,
             Err(_) => return usage(io, UsageError::OutputFormat),
         }
     }
-    if inv.help {
-        io.line(&tool_args::help(&spec, &schema));
-        return 0;
+    // A `--project` after the tool name opens that project, but only now that its options have checked out.
+    if let Some(dir) = &inv.project {
+        cli.project = Some(PathBuf::from(dir));
     }
-    let cancel = interrupt_token();
+    if cli.project.as_deref() != project_before.as_deref() {
+        engine = match make_engine_in(&cli.context, cli.project.as_deref(), cli.deep_for_run()) {
+            Ok(e) => e,
+            Err(e) => return fail(io, &e, f),
+        };
+    }
+    let cli = &cli;
+    let cancel = interrupt_token(io, &cli.context);
     let result = match (&inv.open_path, spec.requires) {
         (Some(path), _) => with_target(&engine, cli, &cancel, path, &inv.open_params, || engine.call(spec.id, inv.params.clone(), call_options(cli, &cancel))),
         (None, Requires::Target) => {

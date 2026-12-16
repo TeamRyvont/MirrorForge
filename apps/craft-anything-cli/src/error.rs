@@ -12,14 +12,23 @@ pub enum UsageError {
     DeepAndCleanRoom,
     #[error("unknown command {0:?}. Run `craft-anything-cli commands` to list tools, or --help for built-in commands.")]
     UnknownCommand(String),
-    #[error("--project needs a folder")]
-    ProjectNeedsFolder,
+    /// A bad `--log` value, or a bad `CRAFT_ANYTHING_LOG` (named as the variable).
+    #[error("{0}")]
+    Log(String),
+    #[error("mcp serves this process's own standard input and output, so it can't run over a given input")]
+    McpNeedsProcessStdio,
     #[error("--output-format needs one of json, jsonl, md, text, csv, tsv")]
     OutputFormat,
     #[error("{command} needs a target: craft-anything-cli {command} <path> …")]
     NeedsTarget { command: String },
     #[error("--kind must be one of anthropic, openai, openrouter, openai_compatible, agent_cli")]
     AiKind,
+    #[error("--kind must be one of anthropic, openai, openrouter, gemini, openai_compatible")]
+    AiServiceKind,
+    #[error("give a backend name, or --kind (and --base-url for openai_compatible)")]
+    AiTestNeedsNameOrKind,
+    #[error("--base-url is needed for openai_compatible")]
+    BaseUrlNeeded,
     #[error("--key-env or --key-stdin is needed to replace a key")]
     KeyNeeded,
     #[error(transparent)]
