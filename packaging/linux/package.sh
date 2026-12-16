@@ -65,9 +65,10 @@ if [[ "$SKIP_BUILD" = 0 ]]; then
   (cd "$ROOT" && cargo build --release --locked "${CARGO_PKGS[@]}" ${CROSS_TARGET:+--target "$CROSS_TARGET"})
   # The man-and-completions example writes craft-anything-cli's man pages and shell completions below.
   # It is built in its own cargo run: built with the binaries, its dev-dependencies' features would be
-  # unified into them. A cross build cannot run it, so it is built for the host.
+  # unified into them. A cross build cannot run it, so it is built for the host (env -u keeps a
+  # CARGO_BUILD_TARGET from the environment out of it, as the FreeBSD script does).
   if [[ "$HAS_CLI" = 1 ]]; then
-    (cd "$ROOT" && cargo build --release --locked -p craft-anything-cli --example man-and-completions)
+    (cd "$ROOT" && env -u CARGO_BUILD_TARGET cargo build --release --locked -p craft-anything-cli --example man-and-completions)
   fi
 fi
 BIN="$CARGO_TARGET_DIR/${CROSS_TARGET:+$CROSS_TARGET/}release"
