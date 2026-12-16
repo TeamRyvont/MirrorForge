@@ -4,6 +4,9 @@
 //! `craft_anything_cli::run`, and the exit code it returns is the process's. Exit codes: 0 success,
 //! 1 the command failed (a structured error is printed), 2 usage error, 130 interrupted.
 fn main() {
+    // A program we start and leave running must not hold our caller's output pipe open (#207).
+    #[cfg(windows)]
+    craft_anything_platform::win_handles::keep_std_handles_out_of_children();
     let _ = ctrlc::set_handler(|| {
         if craft_anything_cli::Interrupt::process().signal() {
             // second Ctrl-C: leave now

@@ -175,7 +175,7 @@ pub fn parse(spec: &ToolSpec, schema: &Value, args: &[String]) -> Result<ToolInv
             continue;
         }
         if a == "--json" || a == "--params" {
-            let raw = args.get(i).ok_or_else(|| ToolArgsError::NeedsValue("json".into()))?;
+            let raw = args.get(i).ok_or_else(|| ToolArgsError::NeedsValue(a.trim_start_matches('-').to_string()))?;
             i += 1;
             merge(&mut params, read_json_arg(raw)?)?;
             continue;

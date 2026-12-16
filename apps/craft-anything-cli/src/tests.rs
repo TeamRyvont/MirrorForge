@@ -561,7 +561,8 @@ fn one_runs_interrupt_does_not_end_the_next() {
 #[test]
 fn the_interrupt_watcher_trips_the_token_and_ends_with_its_command() {
     let (_dir, cx) = sandbox();
-    let watch = crate::interrupt_token(&cx);
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let watch = crate::interrupt_token(&mut crate::Io::new(&mut out, &mut err), &cx);
     assert!(!watch.is_cancelled());
     cx.interrupt.signal();
     let start = std::time::Instant::now();
@@ -571,7 +572,8 @@ fn the_interrupt_watcher_trips_the_token_and_ends_with_its_command() {
     assert!(watch.is_cancelled());
     // A command that ends first leaves no watcher behind: its thread has finished and let go of the flag.
     let (_dir, quiet) = sandbox();
-    let watch = crate::interrupt_token(&quiet);
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let watch = crate::interrupt_token(&mut crate::Io::new(&mut out, &mut err), &quiet);
     assert!(std::sync::Arc::strong_count(&quiet.interrupt.0) > 1);
     drop(watch);
     assert_eq!(std::sync::Arc::strong_count(&quiet.interrupt.0), 1, "the watcher is gone once the command returns");

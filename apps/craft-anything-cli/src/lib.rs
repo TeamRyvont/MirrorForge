@@ -283,7 +283,10 @@ impl log::Log for ProcessLog {
 }
 
 static PROCESS_LOG: ProcessLog = ProcessLog::new();
-/// Whether [`PROCESS_LOG`] is the logger the process has.
+/// Installs [`PROCESS_LOG`] once. A call that finds the install under way waits for it, so each
+/// call then sets its level on the logger that is there.
+static PROCESS_LOG_INSTALL: std::sync::Once = std::sync::Once::new();
+/// Whether this process's logger is [`PROCESS_LOG`] (not one a host installed first).
 static PROCESS_LOG_INSTALLED: AtomicBool = AtomicBool::new(false);
 
 /// Send the log to the process's standard error at `level` (the log is process-wide, so this is
@@ -293,8 +296,12 @@ static PROCESS_LOG_INSTALLED: AtomicBool = AtomicBool::new(false);
 fn init_logging(level: Option<LogLevel>) {
     let filter = level.unwrap_or(LogLevel::Off).filter();
     PROCESS_LOG.set(filter);
-    if filter != log::LevelFilter::Off && !PROCESS_LOG_INSTALLED.load(Ordering::SeqCst) && log::set_logger(&PROCESS_LOG).is_ok() {
-        PROCESS_LOG_INSTALLED.store(true, Ordering::SeqCst);
+    if filter != log::LevelFilter::Off {
+        PROCESS_LOG_INSTALL.call_once(|| {
+            if log::set_logger(&PROCESS_LOG).is_ok() {
+                PROCESS_LOG_INSTALLED.store(true, Ordering::SeqCst);
+            }
+        });
     }
     if PROCESS_LOG_INSTALLED.load(Ordering::SeqCst) {
         log::set_max_level(filter);
@@ -453,7 +460,9 @@ pub fn make_engine_in(context: &Context, project: Option<&Path>, deep_for_run: O
         }
         None => Session::new(Settings::load()),
     };
-    session.deep_for_run = deep_for_run;
+    // A coding agent the app started runs in the mode its run was started in (see `deep_refusal_notice`).
+    let agent_env = std::env::var_os(craft_anything_engine::AGENT_ENV);
+    session.deep_for_run = craft_anything_engine::cli_run_mode(agent_env.as_deref(), deep_for_run).deep_for_run;
     if let Some(dir) = project {
         session.open_project(open_or_create_project(dir)?)?;
     }
@@ -483,6 +492,32 @@ fn caller() -> Caller {
     if std::env::var_os(craft_anything_engine::AGENT_ENV).is_some() { Caller::Agent } else { Caller::Cli }
 }
 
+/// Whether `--allow-run`, when `asked` for, holds for `caller`. It is the person's OK for tools that
+/// run code or change this computer, so a coding agent running this CLI can't give it to itself: for
+/// an agent the flag does nothing, and the agent is told so on stderr.
+fn allow_run_for(io: &mut Io<'_>, caller: Caller, asked: bool) -> bool {
+    if asked && caller == Caller::Agent {
+        errln!(
+            io,
+            "craft-anything-cli: --allow-run is ignored: a coding agent started by Craft Anything is running this command, and only the person can allow tools that run code or change this computer. Ask the person to approve it in the app, or to run the command themselves."
+        );
+        return false;
+    }
+    asked
+}
+
+/// Tells a coding agent Craft Anything started, on stderr, that `--deep` is ignored: its run stays in
+/// Clean room. Said once per command by the caller that parsed the `--deep`.
+fn deep_refusal_notice(io: &mut Io<'_>, asked: Option<bool>) {
+    let agent_env = std::env::var_os(craft_anything_engine::AGENT_ENV);
+    if craft_anything_engine::cli_run_mode(agent_env.as_deref(), asked).deep_refused {
+        errln!(
+            io,
+            "craft-anything-cli: --deep is ignored: a coding agent started by Craft Anything is running this command in a Clean room run, so it stays in Clean room. The person can start a Deep run in the app."
+        );
+    }
+}
+
 /// A cancel token that trips on Ctrl-C of this run, and the thread that watches for it. The thread
 /// ends when this is dropped (a command returning, by whatever path), so a host that runs many
 /// commands does not collect watchers.
@@ -510,21 +545,26 @@ impl Drop for InterruptWatch {
     }
 }
 
-pub fn interrupt_token(context: &Context) -> InterruptWatch {
+pub fn interrupt_token(io: &mut Io<'_>, context: &Context) -> InterruptWatch {
     let token = CancelToken::default();
     let (stop, stopped) = std::sync::mpsc::channel::<()>();
     let (t, interrupt) = (token.clone(), context.interrupt.clone());
-    let thread = std::thread::Builder::new()
-        .name("ctrl-c-watch".into())
-        .spawn(move || {
-            while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = stopped.recv_timeout(std::time::Duration::from_millis(50)) {
-                if interrupt.is_set() {
-                    t.cancel();
-                    break;
-                }
+    let spawned = std::thread::Builder::new().name("ctrl-c-watch".into()).spawn(move || {
+        while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = stopped.recv_timeout(std::time::Duration::from_millis(50)) {
+            if interrupt.is_set() {
+                t.cancel();
+                break;
             }
-        })
-        .ok();
+        }
+    });
+    let thread = match spawned {
+        Ok(thread) => Some(thread),
+        // Without the watcher, Ctrl-C can't cancel this command; say so, and carry on.
+        Err(e) => {
+            io.warning(format!("couldn't start the Ctrl-C watcher, so Ctrl-C won't cancel: {e}"));
+            None
+        }
+    };
     InterruptWatch { token, stop: Some(stop), thread }
 }
 
@@ -597,6 +637,8 @@ fn run_args(io: &mut Io<'_>, args: &[OsString], context: Context) -> i32 {
     };
     cli.context = context;
     io.pretty = !cli.compact;
+    cli.allow_run = allow_run_for(io, caller(), cli.allow_run);
+    deep_refusal_notice(io, cli.deep_for_run());
     if !cli.context.host_owns_logging {
         init_logging(log);
     }
@@ -778,7 +820,7 @@ fn triage(io: &mut Io<'_>, cli: &Cli, path: &str, f: Format) -> i32 {
         Ok(e) => e,
         Err(e) => return fail(io, &e, f),
     };
-    let cancel = interrupt_token(&cli.context);
+    let cancel = interrupt_token(io, &cli.context);
     let tool = ["core_target_triage", "core_overview_show"].into_iter().find(|t| engine.registry().get(t).is_some());
     let r = with_target(&engine, cli, &cancel, path, &Default::default(), || match tool {
         Some(t) => engine.call(t, json!({}), call_options(cli, &cancel)),
@@ -804,7 +846,7 @@ fn report(io: &mut Io<'_>, cli: &Cli, path: Option<&str>, format: &str, out_file
         Ok(e) => e,
         Err(e) => return fail(io, &e, f),
     };
-    let cancel = interrupt_token(&cli.context);
+    let cancel = interrupt_token(io, &cli.context);
     // The report tool writes the file itself when given an absolute path; otherwise it returns the
     // text and we print it (raw, so the Markdown/HTML is usable directly).
     let out_abs = match out_file {
@@ -842,14 +884,14 @@ fn tool(io: &mut Io<'_>, cli: &Cli, args: &[String], f: Format) -> i32 {
     let Some((name, rest)) = args.split_first() else { return usage(io, UsageError::MissingCommand) };
     // Global flags written after the tool name land here; pick them out.
     let mut f = f;
-    let (mut allow_run, mut deep, mut clean_room) = (cli.allow_run, cli.deep, cli.clean_room);
+    let (mut allow_run_after, mut deep, mut clean_room) = (false, cli.deep, cli.clean_room);
     let mut rest_args = Vec::new();
     let mut it = rest.iter().peekable();
     // `--format` and `--project` are left to tool_args when the tool has an option of that name
     // (`project-show --project <folder>`); otherwise they're the global flags.
     while let Some(a) = it.next() {
         match a.as_str() {
-            "--allow-run" => allow_run = true,
+            "--allow-run" => allow_run_after = true,
             "--deep" => deep = true,
             "--clean-room" => clean_room = true,
             "--json" if it.peek().is_none_or(|n| !(n.starts_with('{') || n.starts_with('@') || n.as_str() == "-")) => f = Format::Json,
@@ -861,6 +903,15 @@ fn tool(io: &mut Io<'_>, cli: &Cli, args: &[String], f: Format) -> i32 {
     if deep && clean_room {
         return usage(io, UsageError::DeepAndCleanRoom);
     }
+    // The flags given before the tool name were settled by `run_args`; these came after it.
+    if deep && !cli.deep {
+        deep_refusal_notice(io, Some(true));
+    }
+    let allow_run = cli.allow_run || allow_run_for(io, caller(), allow_run_after);
+    // `--compact` after the tool name is the global flag too, unless the tool has an option of that
+    // name (settled below). Set now, so that an engine that fails to start prints compact as well.
+    let compact_after = rest_args.iter().any(|a| a == "--compact");
+    io.pretty = !(cli.compact || compact_after);
     let mut cli = Cli {
         format: f,
         json: false,
@@ -891,11 +942,11 @@ fn tool(io: &mut Io<'_>, cli: &Cli, args: &[String], f: Format) -> i32 {
             Err(e) => return fail(io, &e, f),
         };
     }
-    // `--compact` after the tool name is the global flag too, unless the tool has an option of that name.
-    if schema.pointer("/properties/compact").is_none() && rest_args.iter().any(|a| a == "--compact") {
+    let takes_compact = schema.pointer("/properties/compact").is_some();
+    if !takes_compact {
         rest_args.retain(|a| a != "--compact");
-        io.pretty = false;
     }
+    io.pretty = !(cli.compact || (compact_after && !takes_compact));
     let cli = &cli;
     let rest = rest_args.as_slice();
     let inv = match tool_args::parse(&spec, &schema, rest) {
@@ -912,7 +963,7 @@ fn tool(io: &mut Io<'_>, cli: &Cli, args: &[String], f: Format) -> i32 {
         io.line(&tool_args::help(&spec, &schema));
         return 0;
     }
-    let cancel = interrupt_token(&cli.context);
+    let cancel = interrupt_token(io, &cli.context);
     let result = match (&inv.open_path, spec.requires) {
         (Some(path), _) => with_target(&engine, cli, &cancel, path, &inv.open_params, || engine.call(spec.id, inv.params.clone(), call_options(cli, &cancel))),
         (None, Requires::Target) => {
