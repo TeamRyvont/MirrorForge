@@ -311,7 +311,7 @@ pub fn recent_files(app: &Path) -> Vec<(PathBuf, String)> {
             let kind = match e.file_type() {
                 Ok(kind) => kind,
                 Err(err) => {
-                    log::debug!("Reading the type of {} failed: {err}", e.path().display());
+                    log::debug!("Reading the type of an app file failed: {:?}", err.kind());
                     continue;
                 }
             };
