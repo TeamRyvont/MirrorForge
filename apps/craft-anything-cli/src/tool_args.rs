@@ -368,9 +368,12 @@ pub fn parse(spec: &ToolSpec, schema: &Value, args: &[String]) -> Result<ToolInv
     Ok(inv)
 }
 
-/// Whether `--json`'s next word is the tool's parameters (inline JSON, `@file` or `-`) rather than another argument.
+/// Whether `--json`'s next word is the tool's parameters rather than another argument: inline JSON of any
+/// kind (an object, or a value that is not one, so that it is refused rather than read as a path), `@file`
+/// or `-`. A word that is not JSON, or starts with `-` (a flag or a negative number), is not.
 pub fn is_json_params(next: &str) -> bool {
-    next.starts_with('{') || next.starts_with('@') || next == "-"
+    let text = next.trim_start_matches('\u{feff}').trim_start();
+    next == "-" || text.starts_with('{') || text.starts_with('@') || (!text.starts_with('-') && serde_json::from_str::<Value>(text).is_ok())
 }
 
 fn is_bool_word(word: &str) -> bool {
@@ -387,11 +390,14 @@ fn take_json_value(args: &[String], i: &mut usize, key: &str, inline: Option<Str
     Ok(v.clone())
 }
 
-/// Adds a JSON object's keys to the parameters. Two `--json` objects can't give the same key.
+/// Adds a JSON object's keys to the parameters, spelled as the options spell them (`based-on-revision` is
+/// `based_on_revision`), so an option and the JSON can't both set one parameter. Two `--json` objects can't
+/// give the same key.
 fn merge(into: &mut Map<String, Value>, keys: &mut Vec<String>, v: Value) -> Result<(), ToolArgsError> {
     match v {
         Value::Object(m) => {
             for (k, v) in m {
+                let k = k.replace('-', "_");
                 if into.contains_key(&k) {
                     return Err(ToolArgsError::Conflict(k.replace('_', "-")));
                 }
@@ -697,6 +703,49 @@ mod tests {
         assert_eq!(strict(&["--json={\"limit\":3}"]).unwrap().params, json!({"limit": 3}));
         assert!(matches!(strict(&["--json", "[1]"]).unwrap_err(), ToolArgsError::ParamsNotObject));
         assert!(matches!(strict(&["--json", "{oops"]).unwrap_err(), ToolArgsError::ParamsNotJson(_)));
+    }
+
+    #[test]
+    fn the_json_neighbours_of_an_option_conflict_too() {
+        // `--params` is the old name of `--json`: the same rule.
+        assert!(matches!(strict(&["--params", r#"{"limit":3}"#, "--limit", "4"]).unwrap_err(), ToolArgsError::Conflict(_)));
+        assert!(matches!(strict(&["--limit", "4", "--params", r#"{"limit":3}"#]).unwrap_err(), ToolArgsError::Conflict(_)));
+        assert!(matches!(strict(&["--params", "[1]"]).unwrap_err(), ToolArgsError::ParamsNotObject));
+        // A bare `--json` before a value that is JSON but not an object is refused, not read as a path, even
+        // with leading whitespace or a byte-order mark; a bare `--json` before a plain word is the format.
+        assert!(matches!(strict(&["--json", "  [1]"]).unwrap_err(), ToolArgsError::ParamsNotObject));
+        assert!(matches!(strict(&["--json", "\"x\""]).unwrap_err(), ToolArgsError::ParamsNotObject));
+        assert_eq!(strict(&["--json", "  {\"limit\":3}"]).unwrap().params, json!({"limit": 3}));
+        assert_eq!(strict(&["--json", "\u{feff}{\"limit\":3}"]).unwrap().params, json!({"limit": 3}));
+        let as_path = strict(&["--json", "/tmp/x"]).unwrap();
+        assert_eq!((as_path.params["path"].clone(), as_path.output_format.as_deref()), (json!("/tmp/x"), Some("json")));
+        // A JSON key spelled with dashes is the option's parameter, so it conflicts with the option in either order.
+        let r = Registry::with_all_tools();
+        let upd = r.get("core_plan_update").unwrap();
+        assert_eq!(parse(upd, &["--json".into(), r#"{"based-on-revision":3}"#.into()]).unwrap().params, json!({"based_on_revision": 3}));
+        assert!(matches!(
+            parse(upd, &["--json".into(), r#"{"based-on-revision":3}"#.into(), "--based-on-revision".into(), "4".into()]).unwrap_err(),
+            ToolArgsError::Conflict(_)
+        ));
+        assert!(matches!(
+            parse(upd, &["--based-on-revision".into(), "4".into(), "--json".into(), r#"{"based-on-revision":3}"#.into()]).unwrap_err(),
+            ToolArgsError::Conflict(_)
+        ));
+        assert!(matches!(parse(upd, &["--json".into(), r#"{"based-on-revision":3,"based_on_revision":4}"#.into()]).unwrap_err(), ToolArgsError::Conflict(_)));
+    }
+
+    #[test]
+    fn a_params_file_conflicts_with_an_option_in_either_order() {
+        let dir = std::env::temp_dir().join(format!("cany-cli-conflict-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("p.json");
+        std::fs::write(&f, r#"{"limit":3}"#).unwrap();
+        let at = format!("@{}", f.display());
+        let before = strict(&[at.as_str(), "--limit", "4"]);
+        let after = strict(&["--limit", "4", at.as_str()]);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(matches!(before.unwrap_err(), ToolArgsError::Conflict(_)));
+        assert!(matches!(after.unwrap_err(), ToolArgsError::Conflict(_)));
     }
 
     #[test]
