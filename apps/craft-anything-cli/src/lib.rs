@@ -545,6 +545,11 @@ impl Drop for InterruptWatch {
     }
 }
 
+/// Tell the user Ctrl-C won't cancel because the watcher thread couldn't start. Best effort.
+fn report_watcher_failure(io: &mut Io<'_>, e: &std::io::Error) {
+    io.warning(format!("couldn't start the Ctrl-C watcher, so Ctrl-C won't cancel: {e}"));
+}
+
 pub fn interrupt_token(io: &mut Io<'_>, context: &Context) -> InterruptWatch {
     let token = CancelToken::default();
     let (stop, stopped) = std::sync::mpsc::channel::<()>();
@@ -561,7 +566,7 @@ pub fn interrupt_token(io: &mut Io<'_>, context: &Context) -> InterruptWatch {
         Ok(thread) => Some(thread),
         // Without the watcher, Ctrl-C can't cancel this command; say so, and carry on.
         Err(e) => {
-            io.warning(format!("couldn't start the Ctrl-C watcher, so Ctrl-C won't cancel: {e}"));
+            report_watcher_failure(io, &e);
             None
         }
     };

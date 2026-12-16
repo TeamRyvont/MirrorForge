@@ -580,6 +580,16 @@ fn the_interrupt_watcher_trips_the_token_and_ends_with_its_command() {
 }
 
 #[test]
+fn watcher_failure_is_reported_once_on_the_given_writer() {
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    crate::report_watcher_failure(&mut crate::Io::new(&mut out, &mut err), &std::io::Error::other("no threads"));
+    let text = String::from_utf8(err).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text:?}");
+    assert!(text.contains("Ctrl-C") && text.contains("no threads"), "{text:?}");
+    assert!(out.is_empty(), "stdout stays clean");
+}
+
+#[test]
 fn mcp_is_refused_over_a_given_input() {
     let (_dir, cx) = sandbox();
     let r = invoke_in(&with_input(&cx, ""), &["mcp"]);
