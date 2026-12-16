@@ -12,11 +12,16 @@
 //! the pages and completions cover the built-in commands and the global options.
 
 use std::path::Path;
-use std::process::ExitCode;
 
 use clap::ValueEnum;
 use clap_complete::Shell;
 
+// `main` is left out of the integration test that includes this file (`tests/it/main.rs`), which
+// calls `generate` directly; that keeps it from being dead code there, without an `allow`.
+#[cfg(not(test))]
+use std::process::ExitCode;
+
+#[cfg(not(test))]
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
     let (Some(dir), None) = (args.next(), args.next()) else {

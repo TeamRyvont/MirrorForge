@@ -183,7 +183,6 @@ fn a_tool_prints_its_version() {
 }
 
 // Man pages and completions: the example itself, so the test writes the files exactly as the packages get them.
-#[allow(dead_code)]
 #[path = "../../examples/man-and-completions.rs"]
 mod example;
 
