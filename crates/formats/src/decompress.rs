@@ -678,6 +678,23 @@ mod tests {
         assert_eq!(bzip2_streams(&adjacent, 1 << 20, &|| true).unwrap().out, b"first stream\n");
     }
 
+    /// A hand-made stream (every Huffman code is eight bits wide, so the block's data spells out
+    /// the symbols 0x17 0x72 0x45 0x38 0x50 0x90) whose block data contains the end-of-stream
+    /// marker's 48 bits. libbz2 (`bzip2 -d`, Python's `bz2`) reads it as `BZ_MARKER_IN_BLOCK_PLAIN`.
+    const BZ_MARKER_IN_BLOCK: &str = "425a6839314159265359c309a5750000017ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe20002400000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000000c5dc914e14240141ffc5dc914e142430c2695d4";
+    const BZ_MARKER_IN_BLOCK_PLAIN: [u8; 9] = [0x16, 0x02, 0x8f, 0x71, 0x16, 0x02, 0x8f, 0x71, 0x16];
+
+    /// An end-of-stream pattern inside block data is not where the stream ends: the stream is still
+    /// read whole, but its real end can't be told, so nothing after it is joined.
+    #[test]
+    fn bzip2_end_marker_inside_block_data_is_not_the_end() {
+        let hex = |s: &str| (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect::<Vec<u8>>();
+        let (marker, second) = (hex(BZ_MARKER_IN_BLOCK), hex(BZ_SECOND));
+        assert_eq!(bzip2(&marker, 1 << 20).unwrap(), BZ_MARKER_IN_BLOCK_PLAIN);
+        let read = bzip2_streams(&[marker, second].concat(), 1 << 20, &|| false).unwrap();
+        assert_eq!(read, Bzip2Streams { out: BZ_MARKER_IN_BLOCK_PLAIN.to_vec(), starts: vec![], failed: None });
+    }
+
     /// A later stream that is cut short, damaged or over the budget keeps the streams read before
     /// it and says which one stopped the output; the first stream failing is still an error.
     #[test]
