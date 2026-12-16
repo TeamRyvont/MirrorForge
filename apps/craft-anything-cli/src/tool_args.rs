@@ -13,7 +13,7 @@ pub struct ToolInvocation {
     /// Extra `core_target_open` params for that path (`format`, `architecture`, `entry_point`, `language_id`).
     pub open_params: Map<String, Value>,
     /// The output format asked for after the tool name (`--output-format`, or `--format` when the
-    /// tool has no `format` option of its own).
+    /// tool has no `format` option of its own), or `json` for a bare `--json`.
     pub output_format: Option<String>,
     /// `--project <folder>` after the tool name, for a tool with no `project` option of its own.
     pub project: Option<String>,
@@ -336,6 +336,10 @@ pub fn parse(spec: &ToolSpec, schema: &Value, args: &[String]) -> Result<ToolInv
     }
     if json_format && inv.output_format.is_some() {
         return Err(ToolArgsError::JsonAndFormat);
+    }
+    // A bare `--json` is `--format json`, and says so here as well as in the global pre-scan.
+    if json_format {
+        inv.output_format = Some("json".into());
     }
     // An architecture or entry point only means something for a raw binary.
     if (inv.open_params.contains_key("architecture") || inv.open_params.contains_key("entry_point")) && !inv.open_params.contains_key("format") {
