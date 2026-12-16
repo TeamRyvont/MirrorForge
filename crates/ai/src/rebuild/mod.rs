@@ -2522,7 +2522,7 @@ pub fn builder_replacement(cfg: &crate::AiConfig, ws: &Workspace, explicit: Opti
     let used = match builder_backend(cfg, None) {
         Ok(entry) => entry.config.name,
         Err(e) => {
-            log::debug!("no AI is able to build instead of {saved}: {e}");
+            log::debug!("no AI is able to build instead of the saved one: {:?}", e.code);
             return None;
         }
     };

@@ -377,7 +377,7 @@ fn project_builder_set(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, T
     let builds = match builder_backend(&cfg, project_builder(&cfg, &ws)) {
         Ok(b) => Some(b.config.name),
         Err(e) => {
-            log::debug!("no AI is able to build: {e}");
+            log::debug!("no AI is able to build: {:?}", e.code);
             None
         }
     };

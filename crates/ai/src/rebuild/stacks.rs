@@ -80,7 +80,7 @@ fn table() -> &'static Table {
     static TABLE: OnceLock<Table> = OnceLock::new();
     TABLE.get_or_init(|| {
         parse(include_str!("stacks.toml")).unwrap_or_else(|e| {
-            log::error!("The built-in stack table does not parse: {e}");
+            log::error!("The built-in stack table does not parse: {:?}", e.span());
             Table::default()
         })
     })
