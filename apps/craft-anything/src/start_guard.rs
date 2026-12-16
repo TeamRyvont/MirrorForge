@@ -51,9 +51,14 @@ pub fn last_start(dir: &Path) -> Option<String> {
 /// holds it: when not (a folder that can't be written to, or another start under way), a failure
 /// of this start can't be seen. Best effort otherwise: that only means no fallback.
 pub fn begin(dir: &Path, record: &str) -> bool {
-    // To stderr, not the log: `desktop.log` lives in this same folder and is dropped when the
-    // folder can't be used, which is the case this says.
-    begin_with(dir, record, &mut |message| eprintln!("{message}"))
+    // To stderr and to the log: `desktop.log` lives in this same folder and is dropped when the
+    // folder can't be created, which is a case this says, so stderr says it then; but a window app
+    // on Windows has no console, so when the folder exists and the log can still be written (a
+    // mark that can't be opened), the log is where it is read.
+    begin_with(dir, record, &mut |message| {
+        eprintln!("{message}");
+        log::warn!("{message}");
+    })
 }
 
 /// [`begin`], with `report` for the first failure to create the folder or open the mark.
