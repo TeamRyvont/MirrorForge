@@ -79,11 +79,9 @@ contents:
     dst: /usr/share/
     type: tree
   # Debian's zsh reads vendor-completions, not /usr/share/zsh/site-functions as Fedora's and openSUSE's do
-  # (its debian/rules sets --enable-additional-fpath). Dropped, like the CLI's other lines, without the CLI.
-  - src: /usr/share/zsh/site-functions/_craft-anything-cli #cli
-    dst: /usr/share/zsh/vendor-completions/_craft-anything-cli #cli
-    type: symlink #cli
-    packager: deb #cli
+  # (its debian/rules sets --enable-additional-fpath). One line so it can be dropped whole: package.sh
+  # drops it without the CLI and in Nightly (#cli-ref), whose package has no such completion.
+  - { src: /usr/share/zsh/site-functions/_craft-anything-cli, dst: /usr/share/zsh/vendor-completions/_craft-anything-cli, type: symlink, packager: deb } #cli-ref
 
 scripts:
   postinstall: packaging/linux/postinst.sh

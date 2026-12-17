@@ -187,6 +187,13 @@ exec /usr/lib/craft-anything-nightly/craft-anything-cli "$@"
 CLI_WRAPPER
       chmod 755 "$NFPM_STAGE/usr/bin/$NFPM_CLI"
       rm -f "$NFPM_STAGE/usr/bin/craft-anything-cli"
+      # The CLI's man pages and completions name craft-anything-cli, which this package doesn't ship, and
+      # stable's packages own the same paths, so installing both would fail. Nightly leaves them out; the
+      # Debian zsh symlink to the completion goes too (nfpm.yaml, #cli-ref).
+      rm -f "$NFPM_STAGE"/usr/share/man/man1/craft-anything-cli*.1 \
+        "$NFPM_STAGE/usr/share/bash-completion/completions/craft-anything-cli" \
+        "$NFPM_STAGE/usr/share/zsh/site-functions/_craft-anything-cli" \
+        "$NFPM_STAGE/usr/share/fish/vendor_completions.d/craft-anything-cli.fish"
     fi
     mv "$NFPM_STAGE/usr/share/doc/craft-anything" "$NFPM_STAGE/usr/share/doc/$NFPM_NAME"
     sed -e "s#^Exec=craft-anything\([[:space:]]\|$\)#Exec=$NFPM_BIN\1#" \
@@ -214,11 +221,14 @@ CLI_WRAPPER
   # Without the CLI, drop its `#cli` lines.
   cli_filter='/#cli$/d'
   [[ "$HAS_CLI" = 1 ]] && cli_filter='s/ #cli$//'
+  # The zsh symlink (#cli-ref) follows the CLI's completions: Nightly, which ships none of them, drops it.
+  ref_filter='/#cli-ref$/d'
+  [[ "$HAS_CLI" = 1 && "$IS_NIGHTLY" = 0 ]] && ref_filter='s/ #cli-ref$//'
   DROP_LIB_TREE=
   # shellcheck disable=SC2016
   [[ -d "$NFPM_STAGE/usr/lib" ]] || DROP_LIB_TREE='\|^  - src: \${STAGE}/usr/lib/|,+2d;'
   # shellcheck disable=SC2016
-  sed -e "${DROP_LIB_TREE}s|\${STAGE}|$NFPM_STAGE|g;s|\${NFPM_BIN}|$NFPM_BIN|g;s|\${NFPM_CLI}|$NFPM_CLI|g" -e "$cli_filter" "$HERE/nfpm.yaml" >"$WORK/nfpm.yaml"
+  sed -e "${DROP_LIB_TREE}s|\${STAGE}|$NFPM_STAGE|g;s|\${NFPM_BIN}|$NFPM_BIN|g;s|\${NFPM_CLI}|$NFPM_CLI|g" -e "$cli_filter" -e "$ref_filter" "$HERE/nfpm.yaml" >"$WORK/nfpm.yaml"
   for fmt in deb rpm; do
     if has "$fmt"; then (cd "$ROOT" && nfpm package -f "$WORK/nfpm.yaml" -p "$fmt" -t "$DIST/$BASENAME.$fmt"); fi
   done
