@@ -585,6 +585,10 @@ pub fn command() -> clap::Command {
 /// Run the command line `args` (the program name first), writing results to `out` and errors,
 /// warnings and progress to `err`. Returns the exit code: 0, 1 when the command failed, 2 for a
 /// usage error, 130 when Ctrl-C ended it.
+///
+/// The one exception is `mcp`: it serves the process's own standard input and output, never `out`,
+/// so `run` refuses it with a usage error (exit 2) unless the context is the binary's
+/// ([`Context::process_stdio`]). See [`run_in`].
 pub fn run<I, T>(args: I, out: &mut dyn Write, err: &mut dyn Write) -> i32
 where
     I: IntoIterator<Item = T>,
