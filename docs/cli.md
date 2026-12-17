@@ -40,8 +40,11 @@ project folder when they fail. The checks:
 - a value that is another option: write a value that starts with `-` as `--option=-value`
   (negative numbers and `-` alone are values); `--` ends the options.
 
-The types of values inside `--json` are not checked on the command line. The tool rejects a
-wrong-type one, so the command runs and exits 1 with the tool's error, not 2.
+The types of values inside `--json` are not checked on the command line. Where a field's schema
+doesn't allow text, the engine first converts text that spells a number or boolean the schema
+allows, so `--json '{"offset":"200"}'` passes `200`. A value it can't convert, such as `"abc"` for an
+integer field, reaches the tool unchanged and the tool rejects it: the command runs and exits 1 with
+the tool's error, not 2.
 
 A tool's own options come from its schema (`craft-anything-cli <tool> --help`); the built-in
 commands' come from `--help`.
@@ -72,7 +75,9 @@ holds a secret that is printed. An API key is read from the variable a flag name
 
 The Linux packages (deb, rpm, tarball, AppImage) and the FreeBSD tarball install the bash, zsh and
 fish completions and a man page for the command and each built-in subcommand (`man craft-anything-cli`,
-`man craft-anything-cli-setup`). They are generated from the clap definition by the
+`man craft-anything-cli-setup`). Nightly's deb and rpm packages are the exception: they leave them out,
+because their CLI is `craft-anything-nightly-cli` and stable's packages own the same paths. They are
+generated from the clap definition by the
 `man-and-completions` example (`cargo run -p craft-anything-cli --example man-and-completions -- <dir>`,
 which also writes elvish and PowerShell files that no package installs). macOS and Windows install
 none, as RFC-0018 allows. Tools are not clap subcommands, so they have no pages or completions of
