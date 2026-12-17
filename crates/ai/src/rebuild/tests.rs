@@ -6274,13 +6274,13 @@ fn logs_leave_out_the_credentials_in_an_address() {
     let warned = LOG.0.lock().unwrap().join("\n");
     assert!(warned.contains("Opening http://127.0.0.1:1/v1 again failed"), "the failed reopen is logged: {warned}");
     for secret in secrets {
-        assert!(!warned.contains(secret), "the warning repeats {secret}: {warned}");
+        assert!(!warned.contains(secret), "the warning repeats part of the address that must stay out: {warned}");
     }
 
     // An error that repeats the address (the tools' own errors don't in this test's setup) is cleaned too.
     let repeated = crate::http::loggable(&format!("could not reach {url}: refused (token=sk-fake-4242)"));
     for secret in secrets {
-        assert!(!repeated.contains(secret), "the error text repeats {secret}: {repeated}");
+        assert!(!repeated.contains(secret), "the error text repeats part of the address that must stay out: {repeated}");
     }
 
     LOG.0.lock().unwrap().clear();
@@ -6289,7 +6289,7 @@ fn logs_leave_out_the_credentials_in_an_address() {
     let debug = LOG.0.lock().unwrap().join("\n");
     assert!(debug.contains("Asking http://127.0.0.1:1/v1 failed"), "the failed ask is logged: {debug}");
     for secret in secrets {
-        assert!(!debug.contains(secret), "the debug line repeats {secret}: {debug}");
+        assert!(!debug.contains(secret), "the debug line repeats part of the address that must stay out: {debug}");
     }
 }
 
