@@ -28,9 +28,11 @@ always one line per item).
 
 ## Strict options
 
-These are usage errors (exit 2), and the tool does not run. A built-in command's options are checked
-before it does anything. A tool's own options are checked after the engine starts, so a `--project`
-given before the tool name may already have created the project folder when they fail. The checks:
+These are usage errors (exit 2), and the tool does not run. The clap checks on a built-in command's
+options, and the `--log` value, run before the engine starts. Other checks run after it: a built-in
+command's value checks (such as `ai add --kind` or a `--key-env` naming an unset variable) and a
+tool's own options. So a `--project` given on the same command line may already have created the
+project folder when they fail. The checks:
 
 - an unknown option, or an option given twice (list options, such as `doctor --client`, repeat);
 - a value of the wrong type or malformed JSON;
