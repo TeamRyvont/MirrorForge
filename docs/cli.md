@@ -28,17 +28,20 @@ always one line per item).
 
 ## Strict options
 
-These are usage errors (exit 2), and the tool does not run. The clap checks on a built-in command's
+These are usage errors (exit 2), and the tool does not run (the one exception is a wrong-type value inside `--json`, below). The clap checks on a built-in command's
 options, and the `--log` value, run before the engine starts. Other checks run after it: a built-in
 command's value checks (such as `ai add --kind` or a `--key-env` naming an unset variable) and a
 tool's own options. So a `--project` given on the same command line may already have created the
 project folder when they fail. The checks:
 
 - an unknown option, or an option given twice (list options, such as `doctor --client`, repeat);
-- a value of the wrong type or malformed JSON;
+- a flag or argument value of the wrong type, malformed JSON, or JSON that is not an object;
 - an option that conflicts with another, or sets a parameter that `--json` already set;
 - a value that is another option: write a value that starts with `-` as `--option=-value`
   (negative numbers and `-` alone are values); `--` ends the options.
+
+The types of values inside `--json` are not checked on the command line. The tool rejects a
+wrong-type one, so the command runs and exits 1 with the tool's error, not 2.
 
 A tool's own options come from its schema (`craft-anything-cli <tool> --help`); the built-in
 commands' come from `--help`.
@@ -57,7 +60,7 @@ commands' come from `--help`.
 
 | Variable | Flag | Notes |
 |---|---|---|
-| `CRAFT_ANYTHING_LOG` | `--log <off\|error\|warn\|info\|debug\|trace>` | Log lines on stderr. An empty value is unset; the flag wins; a bad value is a usage error naming the variable. |
+| `CRAFT_ANYTHING_LOG` | `--log <off\|error\|warn\|info\|debug\|trace>` | Log lines on stderr. An empty value is unset; the flag wins; a bad value is a usage error naming the variable, except for `mcp` and `builder-notes`, which warn and carry on with logging off. |
 
 `CRAFT_ANYTHING_CONFIG_DIR` (where settings live) and `CRAFT_ANYTHING_AGENT` (set by the coding
 agent Craft Anything starts, so its tool calls count as an agent's) are read by the engine; they are
