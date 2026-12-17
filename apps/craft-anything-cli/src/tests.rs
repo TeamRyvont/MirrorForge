@@ -344,7 +344,9 @@ fn the_default_context_is_this_computers() {
 
 #[test]
 fn mcp_refuses_a_bad_shared_target_before_serving() {
+    // These checks run before anything is served, so the context owns the process's stdio here.
     let (dir, cx) = sandbox();
+    let cx = crate::Context { process_stdio: true, ..cx };
     let inbox = dir.path().join("inbox").display().to_string();
     for (args, needle) in [
         (vec!["mcp", "--inbox", inbox.as_str(), "--target", "{"], "Invalid shared target: EOF while parsing"),
@@ -670,7 +672,9 @@ fn an_api_backend_has_no_agent_model_or_thinking() {
 
 #[test]
 fn a_project_that_cannot_be_made_stops_every_command_that_needs_the_engine() {
+    // `mcp` fails on the project before anything is served, so the context owns the process's stdio.
     let (dir, cx) = sandbox();
+    let cx = crate::Context { process_stdio: true, ..cx };
     // A folder below a file can be neither opened nor created.
     let file = dir.path().join("a-file");
     std::fs::write(&file, "x").unwrap();
