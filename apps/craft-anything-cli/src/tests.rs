@@ -178,6 +178,7 @@ fn sandbox() -> (tempfile::TempDir, crate::Context) {
         detected: Some(Default::default()),
         interrupt: crate::Interrupt::new(),
         host_owns_logging: true,
+        process_stdio: false,
     };
     (dir, context)
 }
@@ -552,6 +553,16 @@ fn output_that_cannot_be_written_is_a_failure_except_for_a_closed_pipe() {
 }
 
 #[test]
+fn mcp_is_refused_by_a_run_that_is_not_the_binarys() {
+    // `run` writes to the caller's writers; the process's stdin and stdout belong to the binary.
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = run(["craft-anything-cli", "mcp"], &mut out, &mut err);
+    assert_eq!(code, 2, "{}", String::from_utf8_lossy(&err));
+    assert!(out.is_empty(), "nothing is served on the caller's writers");
+    assert!(String::from_utf8_lossy(&err).contains("craft-anything-cli binary"), "{}", String::from_utf8_lossy(&err));
+}
+
+#[test]
 fn the_builder_hook_fails_when_it_cannot_hand_over_its_note() {
     let dir = tempfile::tempdir().unwrap();
     let notes = dir.path().join("notes");
@@ -563,6 +574,10 @@ fn the_builder_hook_fails_when_it_cannot_hand_over_its_note() {
     craft_anything_ai::rebuild::notes::hand_over(&notes, 1, "make it blue", None).unwrap();
     let code = crate::run_in(args, &mut Broken(std::io::ErrorKind::StorageFull), &mut Vec::new(), cx.clone());
     assert_eq!(code, 1, "the note was claimed but never delivered");
+    // A closed pipe loses the claimed note just the same, so it fails too (unlike other output).
+    craft_anything_ai::rebuild::notes::hand_over(&notes, 3, "make it green", None).unwrap();
+    let code = crate::run_in(args, &mut Broken(std::io::ErrorKind::BrokenPipe), &mut Vec::new(), cx.clone());
+    assert_eq!(code, 1, "a closed pipe must not report success for a claimed note");
     craft_anything_ai::rebuild::notes::hand_over(&notes, 2, "make it red", None).unwrap();
     let mut out = Vec::new();
     assert_eq!(crate::run_in(args, &mut out, &mut Vec::new(), cx), 0);
