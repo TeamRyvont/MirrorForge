@@ -19,7 +19,7 @@ craft-anything-cli triage ./app.apk
 |---|---|
 | 0 | Success. |
 | 1 | The command failed. The structured error (`{"error": …}`) is on stdout, so a script can read it, and `error: <message>` is on stderr. |
-| 2 | Usage error: the command line was refused before any work started. `error: <message>` on stderr. |
+| 2 | Usage error: the command line was refused, so the tool did not run. `error: <message>` on stderr. A usage error can still leave files behind (see Strict options). |
 | 128 + signal | A signal ended it: 130 for Ctrl-C (a second Ctrl-C leaves at once). |
 
 Results go to stdout; errors, warnings, progress and the log go to stderr. `mcp` writes only the
@@ -28,7 +28,9 @@ always one line per item).
 
 ## Strict options
 
-These are usage errors (exit 2), checked before the tool or the command does anything:
+These are usage errors (exit 2), and the tool does not run. A built-in command's options are checked
+before it does anything. A tool's own options are checked after the engine starts, so a `--project`
+given before the tool name may already have created the project folder when they fail. The checks:
 
 - an unknown option, or an option given twice (list options, such as `doctor --client`, repeat);
 - a value of the wrong type or malformed JSON;
