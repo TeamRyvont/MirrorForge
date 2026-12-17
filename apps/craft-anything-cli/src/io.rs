@@ -41,6 +41,12 @@ impl<'a> Io<'a> {
         self.note(r);
     }
 
+    /// A line on stdout that the caller must get: true when all of it was written. Unlike
+    /// [`Io::line`], a closed pipe is a failure here, because the caller then never gets the line.
+    pub fn line_written(&mut self, s: &str) -> bool {
+        self.out.write_all(s.as_bytes()).and_then(|()| self.out.write_all(b"\n")).and_then(|()| self.out.flush()).is_ok()
+    }
+
     /// Text on stdout as it is, with no line end added.
     pub fn raw(&mut self, s: &str) {
         let r = self.out.write_all(s.as_bytes()).and_then(|()| self.out.flush());

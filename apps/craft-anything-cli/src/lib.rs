@@ -349,6 +349,10 @@ pub struct Context {
     /// that has its own logger (or wants its diagnostics elsewhere) sets this, and the value is
     /// still checked but no logger is installed or changed.
     pub host_owns_logging: bool,
+    /// Whether this run is the binary's, so `mcp` may serve the process's own standard input and
+    /// output. The binary sets it; a host that calls [`run`] gets its writers, not the process's
+    /// stdio, so `mcp` is refused there.
+    pub process_stdio: bool,
 }
 
 /// A fixed standard input, read once from the front.
@@ -591,8 +595,8 @@ where
 
 /// [`run`] over `context`: the same command line, with state kept where the context says.
 ///
-/// `mcp` serves the process's own standard input and output (the binary's), so it is refused when
-/// the context gives a fixed input instead.
+/// `mcp` serves the process's own standard input and output, so it is refused unless the context is
+/// the binary's ([`Context::process_stdio`]), and also when the context gives a fixed input.
 pub fn run_in<I, T>(args: I, out: &mut dyn Write, err: &mut dyn Write, context: Context) -> i32
 where
     I: IntoIterator<Item = T>,
@@ -659,15 +663,17 @@ fn dispatch(io: &mut Io<'_>, cli: Cli) -> i32 {
         // Runs after every tool call of a builder: no engine, nothing but the hook's JSON on stdout.
         Command::BuilderNotes { dir } => {
             use craft_anything_ai::rebuild::notes;
-            if let Some(out) = notes::hook_output(&notes::claim(dir)) {
-                outln!(io, "{out}");
+            // The notes are claimed before this writes: a payload that does not reach the hook is a
+            // failed run, a closed pipe included, so the hook never reports success for lost notes.
+            match notes::hook_output(&notes::claim(dir)) {
+                Some(out) if !io.line_written(&out) => 1,
+                _ => 0,
             }
-            0
         }
         Command::Mcp { all_tools, restricted, allow_web, allow_capture, inbox, targets } => {
             // The server reads the process's standard input and answers on its standard output
             // (the binary's, protocol only): a given input would be ignored and the real one waited on.
-            if cli.context.stdin.is_some() {
+            if !cli.context.process_stdio || cli.context.stdin.is_some() {
                 return usage(io, UsageError::McpNeedsProcessStdio);
             }
             let engine = match make_engine_in(&cli.context, cli.project.as_deref(), cli.deep_for_run()) {

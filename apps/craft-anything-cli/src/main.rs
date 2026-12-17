@@ -13,6 +13,8 @@ fn main() {
             std::process::exit(130);
         }
     });
-    let code = craft_anything_cli::run(std::env::args_os(), &mut std::io::stdout(), &mut std::io::stderr());
+    // The binary is the one caller that owns the process's stdio, so the only one `mcp` is served to.
+    let context = craft_anything_cli::Context { process_stdio: true, ..Default::default() };
+    let code = craft_anything_cli::run_in(std::env::args_os(), &mut std::io::stdout(), &mut std::io::stderr(), context);
     std::process::exit(code);
 }

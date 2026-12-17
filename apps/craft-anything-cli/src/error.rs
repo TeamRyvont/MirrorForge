@@ -15,7 +15,7 @@ pub enum UsageError {
     /// A bad `--log` value, or a bad `CRAFT_ANYTHING_LOG` (named as the variable).
     #[error("{0}")]
     Log(String),
-    #[error("mcp serves this process's own standard input and output, so it can't run over a given input")]
+    #[error("mcp serves this process's own standard input and output: run the craft-anything-cli binary, not a call with given writers or input")]
     McpNeedsProcessStdio,
     #[error("--project needs a folder")]
     ProjectNeedsFolder,
