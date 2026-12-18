@@ -5,9 +5,10 @@
 //! process or holding a program it spawned paused, kept by a generated id for this run (at most
 //! 4 at a time). Its scripts live in one file the console loads; running or forgetting a script
 //! rewrites that file and reloads it, and each step ends at a marker the console echoes, so a call
-//! returns what that step printed. Ending a session exits the console: a spawned program ends with
-//! it, an attached process is detached. `frida_instrument_run` stays one bounded CLI run. Running a script executes foreign
-//! code, so `frida_script_run`, `frida_session_continue` and `frida_instrument_run` carry
+//! returns what that step printed. Ending a session exits the console: a spawned program is told
+//! to end with it (not confirmed), an attached process is detached. `frida_instrument_run` stays
+//! one bounded CLI run. Running a script executes foreign code, so `frida_script_run`,
+//! `frida_script_forget`, `frida_session_continue` and `frida_instrument_run` carry
 //! [`Effects::EXECUTES_FOREIGN_CODE`] and are consent-gated.
 //!
 //! Remote-device authentication (token, certificate, origin) is accepted only to be forwarded to
@@ -18,9 +19,11 @@ use super::artifact_tools::{abs_path, fresh_temp_dir, read_capped};
 use super::native_common::spec;
 use crate::tool::{Ctx, Effects, Requires, ToolOutput, ToolSpec, Toolset, parse_params, schema_of};
 use craft_anything_engines::frida::{Attach, Frida, Remote, Selector};
-use craft_anything_evidence::{Authority, Confidence, Coverage, Environment, ErrorCode, Evidence, EvidenceBuilder, Limitation, Subject, ToolError, sha256_hex};
+use craft_anything_evidence::{
+    Authority, Confidence, Coverage, CoverageStatus, Environment, ErrorCode, Evidence, EvidenceBuilder, Limitation, Subject, ToolError, sha256_hex,
+};
 use craft_anything_platform::process::{Cancel, Output, RunningProcess};
-use craft_anything_platform::sync::Mutex;
+use craft_anything_platform::sync::{GaveUp, Mutex, MutexGuard};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -28,7 +31,7 @@ use std::collections::{HashMap, VecDeque};
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::ChildStdin;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
@@ -107,7 +110,7 @@ pub fn specs() -> Vec<ToolSpec> {
         spec(
             "frida_session_show",
             "Frida session status",
-            "Report a live session's state (whether its console is still running), its device and target, its scripts with what each printed when loaded, and new_output: everything the console printed since the last look, such as hooks firing while the target runs.",
+            "Report a live session's state (whether its console is still running), its device and target, its scripts with what each printed when loaded, and new_output: what the console printed since the last look (at most 5000 lines a look; more_output says when more waits for the next one), such as hooks firing while the target runs.",
             "Check on an instrumentation session you started.",
             Frida,
             Effects::MUTATES_SESSION,
@@ -118,7 +121,7 @@ pub fn specs() -> Vec<ToolSpec> {
         spec(
             "frida_session_end",
             "Close a Frida session",
-            "End a live session: Frida's console exits, a program it spawned ends with it, and an attached process is detached and keeps running.",
+            "End a live session: Frida's console exits. An attached process is detached and keeps running; a program Frida spawned is told to end with the console, which isn't confirmed. A console that doesn't confirm it stopped keeps the session, so it can be ended again.",
             "Finish an instrumentation session.",
             Frida,
             base | Effects::MUTATES_TARGET,
@@ -286,40 +289,138 @@ struct Live {
     /// session ends or is dropped.
     dir: Mutex<Option<TempDir>>,
     marks: AtomicU64,
-    /// Where `frida_session_show` last stopped reading.
-    shown: Mutex<usize>,
+    /// What `frida_session_show` has looked at, and what other calls returned already.
+    shown: Mutex<Shown>,
+    /// Held by a call that changes the session's scripts or state (run, forget, continue) from
+    /// start to end, so two of them never interleave their writes, reloads and waits.
+    op: Mutex<()>,
+}
+
+/// How far the feed was returned to the caller: everything before `upto`, and the stretches
+/// after it that a script run, forget or continue returned already (output printed between
+/// two calls stays unread until `frida_session_show` returns it).
+#[derive(Default)]
+struct Shown {
+    upto: usize,
+    /// Sorted, apart from each other, and all starting after `upto`.
+    ahead: Vec<(usize, usize)>,
+}
+
+impl Shown {
+    /// The places `from` up to `to` were returned.
+    fn mark(&mut self, from: usize, to: usize) {
+        if to <= from {
+            return;
+        }
+        self.ahead.push((from, to));
+        self.ahead.sort_unstable();
+        let mut merged: Vec<(usize, usize)> = Vec::new();
+        for (a, b) in self.ahead.drain(..) {
+            match merged.last_mut() {
+                Some(last) if a <= last.1 => last.1 = last.1.max(b),
+                _ => merged.push((a, b)),
+            }
+        }
+        self.ahead = merged;
+        self.absorb();
+    }
+
+    /// Everything before `to` was returned.
+    fn advance(&mut self, to: usize) {
+        self.upto = self.upto.max(to);
+        self.absorb();
+    }
+
+    fn absorb(&mut self) {
+        while let Some(&(a, b)) = self.ahead.first() {
+            if a > self.upto {
+                break;
+            }
+            self.upto = self.upto.max(b);
+            self.ahead.remove(0);
+        }
+    }
+
+    fn returned(&self, place: usize) -> bool {
+        self.ahead.iter().any(|&(a, b)| a <= place && place < b)
+    }
 }
 
 /// A console line as the person would read it: the prompt (`[Local::sleep ]-> `), which Frida
 /// prints before each line it reads and which can land inside another line, and its reload
-/// question, taken out.
+/// question, taken out. Only text shaped like the prompt goes: `[`, a device and a target
+/// joined by `::`, a space and `]-> `.
 fn clean(line: &str) -> String {
     const ASK: &str = "Are you sure you want to load a new script and discard all current state? [y/N] ";
+    const END: &str = " ]-> ";
     let mut s = line.replace(ASK, "");
-    while let Some(end) = s.find("]-> ") {
+    let mut from = 0;
+    while let Some(rel) = s[from..].find(END) {
+        let end = from + rel;
         match s[..end].rfind('[') {
-            Some(start) => s.replace_range(start..end + 4, ""),
-            None => break,
+            Some(start) if s[start + 1..end].contains("::") && !s[start + 1..end].contains(']') => {
+                s.replace_range(start..end + END.len(), "");
+                from = start;
+            }
+            _ => from = end + 1,
         }
     }
     s.trim_end().to_string()
 }
 
-/// A marker's answer, which isn't the target's output.
+/// A marker's answer, or the line that says a reload ran to its end, which aren't the target's
+/// output.
 fn ours(line: &str) -> bool {
-    line.trim().trim_matches(|c| c == '"' || c == '\'').starts_with("craft-mark-")
+    let t = line.trim().trim_matches(|c| c == '"' || c == '\'');
+    t.starts_with("craft-mark-") || t.starts_with(LOADED)
 }
+
+/// What the end of the scripts file prints, followed by the reload's number: when it's missing
+/// after a reload, the file didn't run to its end.
+const LOADED: &str = "craft-loaded-";
 
 impl Live {
     fn send(&self, line: &str) -> Result<(), ToolError> {
-        let mut stdin = self.stdin.lock().unwrap_or_else(PoisonError::into_inner);
-        let pipe = stdin.as_mut().ok_or_else(|| ended(&[]))?;
-        self.feed.lock().unwrap_or_else(PoisonError::into_inner).echoes.push_back(line.to_string());
-        pipe.write_all(format!("{line}\n").as_bytes()).and_then(|()| pipe.flush()).map_err(|_| ended(&self.tail()))
+        let written = {
+            let mut stdin = self.stdin.lock().unwrap_or_else(PoisonError::into_inner);
+            let pipe = stdin.as_mut().ok_or_else(|| ended(&[]))?;
+            self.feed.lock().unwrap_or_else(PoisonError::into_inner).echoes.push_back(line.to_string());
+            pipe.write_all(format!("{line}\n").as_bytes()).and_then(|()| pipe.flush())
+        };
+        written.map_err(|_| {
+            // Frida's reason is the last thing it printed: let the output be read to its end.
+            let until = std::time::Instant::now() + Duration::from_secs(2);
+            while self.alive() && std::time::Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            ended(&self.tail())
+        })
     }
 
+    /// Whether the console may still run. While another call is stopping it (it holds the
+    /// process for as long as that takes), it isn't confirmed gone yet, so this says yes
+    /// without waiting.
     fn alive(&self) -> bool {
-        !self.process.lock().unwrap_or_else(PoisonError::into_inner).is_finished()
+        match self.process.try_lock() {
+            Ok(mut p) => !p.is_finished(),
+            Err(std::sync::TryLockError::Poisoned(p)) => !p.into_inner().is_finished(),
+            Err(std::sync::TryLockError::WouldBlock) => true,
+        }
+    }
+
+    /// Wait for the session's other changing calls, or give up when cancelled.
+    fn exclusive(&self, cancel: &dyn Fn() -> bool) -> Result<MutexGuard<'_, ()>, ToolError> {
+        match self.op.lock_unless(cancel) {
+            Ok(guard) => Ok(guard.unwrap_or_else(PoisonError::into_inner)),
+            Err(GaveUp::Stopped) => Err(ToolError::cancelled()),
+            Err(GaveUp::Stuck(_)) => Err(ToolError::new(ErrorCode::TimedOut, "another call on this session is taking too long")
+                .with_remediation("Check the session with frida_session_show, or end it.")),
+        }
+    }
+
+    /// The places `from` up to `to` were returned to the caller.
+    fn mark_shown(&self, from: usize, to: usize) {
+        self.shown.lock().unwrap_or_else(PoisonError::into_inner).mark(from, to);
     }
 
     fn end_of_feed(&self) -> usize {
@@ -331,10 +432,22 @@ impl Live {
         self.dir.lock().unwrap_or_else(PoisonError::into_inner).as_ref().map(|d| d.0.clone())
     }
 
-    /// The lines printed from place `from` on, without our own.
-    fn printed_since(&self, from: usize) -> Vec<String> {
+    /// The lines printed from place `from` on, without our own, and the place after the last
+    /// line looked at (short of the end when there were more than MAX_MESSAGES).
+    fn printed_since(&self, from: usize) -> (Vec<String>, usize) {
         let feed = self.feed.lock().unwrap_or_else(PoisonError::into_inner);
-        feed.since(from).filter(|l| !ours(l) && !l.trim().is_empty()).take(MAX_MESSAGES).cloned().collect()
+        let mut place = from.max(feed.first);
+        let mut lines = Vec::new();
+        for l in feed.since(place) {
+            if lines.len() == MAX_MESSAGES {
+                break;
+            }
+            place += 1;
+            if !ours(l) && !l.trim().is_empty() {
+                lines.push(l.clone());
+            }
+        }
+        (lines, place)
     }
 
     /// The first line from place `from` up to place `to` that `hit` matches, however many lines
@@ -353,7 +466,7 @@ impl Live {
     /// looked at.
     fn release(&self) {
         self.dir.lock().unwrap_or_else(PoisonError::into_inner).take();
-        let shown = *self.shown.lock().unwrap_or_else(PoisonError::into_inner);
+        let shown = self.shown.lock().unwrap_or_else(PoisonError::into_inner).upto;
         let mut feed = self.feed.lock().unwrap_or_else(PoisonError::into_inner);
         if shown >= feed.end() {
             feed.clear();
@@ -396,7 +509,9 @@ impl Live {
         }
     }
 
-    /// Exit the console and stop it (a spawned program ends with it); remove the scripts folder.
+    /// Exit the console and stop it (a spawned program is told to end with it), and say whether
+    /// it's confirmed stopped. The scripts folder stays until `release` or the drop of the
+    /// session's folder removes it.
     fn close(&self) -> bool {
         // Given the time to exit by itself, it ends a spawned program first (--kill-on-exit).
         if self.send("exit").is_ok() {
@@ -422,25 +537,39 @@ fn ended(last: &[String]) -> ToolError {
 }
 
 /// The session's scripts as the one file its console loads, in the order they were run, each in
-/// a scope of its own so two can declare the same name.
-fn write_scripts(dir: &std::path::Path, scripts: &[(String, Vec<u8>)]) -> Result<(), ToolError> {
+/// a scope of its own so two can declare the same name. With `loaded`, the file ends by printing
+/// it, which only happens when the console ran the whole file.
+fn write_scripts(dir: &std::path::Path, scripts: &[(String, Vec<u8>)], loaded: Option<&str>) -> Result<(), ToolError> {
     let mut all = Vec::new();
     for (id, source) in scripts {
         all.extend_from_slice(format!("// {id}\n(function () {{\n").as_bytes());
         all.extend_from_slice(source);
         all.extend_from_slice(b"\n}).call(this);\n");
     }
+    if let Some(token) = loaded {
+        all.extend_from_slice(format!("console.log({token:?});\n").as_bytes());
+    }
     craft_anything_platform::fs::write_atomic(&dir.join("scripts.js"), &all)
 }
 
-/// The session table lives in the engine session's shared extension slot.
-struct FridaStore(Mutex<HashMap<String, FridaSession>>);
+/// The session table lives in the engine session's shared extension slot. The second field
+/// counts sessions being started, which hold a place before they're in the table.
+struct FridaStore(Mutex<HashMap<String, FridaSession>>, AtomicUsize);
+
+/// A place among the most sessions open at once, held while a session starts.
+struct Place<'a>(&'a FridaStore);
+
+impl Drop for Place<'_> {
+    fn drop(&mut self) {
+        self.0.1.fetch_sub(1, Ordering::SeqCst);
+    }
+}
 
 fn store(ctx: &mut Ctx<'_>) -> Arc<FridaStore> {
     if let Some(s) = ctx.session.ext.get::<FridaStore>() {
         return s;
     }
-    let s = Arc::new(FridaStore(Mutex::new(HashMap::new())));
+    let s = Arc::new(FridaStore(Mutex::new(HashMap::new()), AtomicUsize::new(0)));
     ctx.session.ext.insert(s.clone());
     s
 }
@@ -769,13 +898,20 @@ fn frida_session_begin(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, T
         }
     };
     let st = store(ctx);
-    if st.0.lock().unwrap_or_else(PoisonError::into_inner).values().filter(|s| s.live.alive()).count() >= MAX_SESSIONS {
-        return Err(ToolError::new(ErrorCode::OverLimit, format!("{MAX_SESSIONS} Frida sessions are open already"))
-            .with_remediation("End one with frida_session_end first."));
-    }
+    // A place is held from this check until the session is in the table, so calls that run at
+    // the same time can't all pass it while their consoles start.
+    let place = {
+        let guard = st.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if guard.values().filter(|s| s.live.alive()).count() + st.1.load(Ordering::SeqCst) >= MAX_SESSIONS {
+            return Err(ToolError::new(ErrorCode::OverLimit, format!("{MAX_SESSIONS} Frida sessions are open already"))
+                .with_remediation("End one with frida_session_end first."));
+        }
+        st.1.fetch_add(1, Ordering::SeqCst);
+        Place(&st)
+    };
     let frida = Frida::new(frida_for(ctx)?.path()).timeout(SESSION_LIMIT);
     let dir = TempDir(fresh_temp_dir("craft-anything-frida")?);
-    write_scripts(&dir.0, &[])?;
+    write_scripts(&dir.0, &[], None)?;
     let feed = Arc::new(Mutex::new(Feed::default()));
     let sink = {
         let feed = Arc::clone(&feed);
@@ -789,7 +925,8 @@ fn frida_session_begin(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, T
         feed,
         dir: Mutex::new(Some(dir)),
         marks: AtomicU64::new(0),
-        shown: Mutex::new(0),
+        shown: Mutex::new(Shown::default()),
+        op: Mutex::new(()),
     });
     // The console answers once it has attached or spawned; the target's pid comes with it.
     let cancel = ctx.cancel.clone();
@@ -806,7 +943,7 @@ fn frida_session_begin(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, T
     };
     // Frida's banner is indented; what it says about the target isn't.
     let console: Vec<String> = lines.into_iter().filter(|l| l.trim().parse::<u32>().is_err() && !l.starts_with(char::is_whitespace)).collect();
-    *live.shown.lock().unwrap_or_else(PoisonError::into_inner) = seen;
+    live.shown.lock().unwrap_or_else(PoisonError::into_inner).advance(seen);
     let session_id = new_id("fs");
     let session = FridaSession {
         session_id: session_id.clone(),
@@ -818,7 +955,12 @@ fn frida_session_begin(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, T
         state,
         scripts: Vec::new(),
     };
-    st.0.lock().unwrap_or_else(PoisonError::into_inner).insert(session_id.clone(), session);
+    {
+        let mut guard = st.0.lock().unwrap_or_else(PoisonError::into_inner);
+        guard.insert(session_id.clone(), session);
+        // In the table now, so it counts there; the place is given up under the same lock.
+        drop(place);
+    }
     value(
         json!({"session_id": session_id, "device_id": device_label, "target": target, "pid": pid, "mode": mode.as_str(), "state": state.as_str(), "console": console}),
     )
@@ -861,6 +1003,9 @@ struct Reloaded {
     lines: Vec<String>,
     partial: bool,
     lost: bool,
+    /// The places the reload's output came from: the lines returned lie between them.
+    from: usize,
+    upto: usize,
 }
 
 /// Whether a console line is Frida refusing the scripts file `file`: it can't parse it, or the
@@ -876,14 +1021,19 @@ fn load_failed(line: &str, file: &str) -> bool {
 fn reload(ctx: &Ctx<'_>, live: &Live, scripts: &[(String, Vec<u8>)], wait_ms: u32) -> Result<Reloaded, ReloadFailed> {
     let not_sent = |error| ReloadFailed { error, stage: Stage::NotSent };
     let dir = live.scripts_dir().ok_or_else(|| not_sent(ended(&live.tail())))?;
-    write_scripts(&dir, scripts).map_err(not_sent)?;
+    let loaded = format!("{LOADED}{}", live.marks.fetch_add(1, Ordering::Relaxed));
+    write_scripts(&dir, scripts, Some(&loaded)).map_err(not_sent)?;
     let from = live.end_of_feed();
     live.send("%reload").map_err(not_sent)?;
     let cancel = ctx.cancel.clone();
     let (mut lines, next) = live.settle(from, &|| cancel.is_cancelled()).map_err(|error| ReloadFailed { error, stage: Stage::Unknown })?;
     let file = dir.join("scripts.js").to_string_lossy().into_owned();
-    // Searched in everything the console printed, not only the lines returned.
-    if let Some(why) = live.first_line(from, next, |l| load_failed(l, &file)) {
+    // Searched in everything the console printed, not only the lines returned. A file that ran
+    // to its end printed its closing line, so a script printing its own stack trace isn't taken
+    // for a refusal.
+    let ran_to_its_end = live.first_line(from, next, |l| l.trim() == loaded).is_some();
+    let refused = if ran_to_its_end { None } else { live.first_line(from, next, |l| load_failed(l, &file)) };
+    if let Some(why) = refused {
         let error = ToolError::new(ErrorCode::ProgramFailed, format!("Frida couldn't load the scripts: {}", why.trim()))
             .with_remediation("Fix the script and run it again.")
             .with_details(json!({"lines": lines}));
@@ -900,9 +1050,12 @@ fn reload(ctx: &Ctx<'_>, live: &Live, scripts: &[(String, Vec<u8>)], wait_ms: u3
         std::thread::sleep(Duration::from_millis(20));
     }
     // What was printed meanwhile is read as it is; another marker could wait on a stopped target.
-    lines.extend(live.printed_since(next));
+    let (later, seen) = live.printed_since(next);
+    lines.extend(later);
+    // Lines cut off here weren't returned, so they stay for the next look.
+    let upto = if lines.len() > MAX_MESSAGES { next } else { seen };
     lines.truncate(MAX_MESSAGES);
-    Ok(Reloaded { lines, partial, lost: live.lost_since(from) })
+    Ok(Reloaded { lines, partial, lost: live.lost_since(from), from, upto })
 }
 
 /// The scripts a session has, as its console loads them.
@@ -940,6 +1093,45 @@ fn detach(s: &mut FridaSession) {
     }
 }
 
+/// [`reload`] `scripts`; when it fails, bring the console back to `fallback` (what it ran
+/// before) or end the session, and say why. A file Frida refused leaves none of it running: the
+/// fallback is loaded again, or the session is ended when even that can't be confirmed, with
+/// both reasons in the error. Nothing sent leaves the console as it was.
+fn reload_or_recover(
+    ctx: &Ctx<'_>,
+    st: &FridaStore,
+    id: &str,
+    live: &Live,
+    scripts: &[(String, Vec<u8>)],
+    fallback: &[(String, Vec<u8>)],
+    wait_ms: u32,
+) -> Result<Reloaded, ToolError> {
+    let failed = match reload(ctx, live, scripts, wait_ms) {
+        Ok(r) => return Ok(r),
+        Err(failed) => failed,
+    };
+    let error = match failed.stage {
+        Stage::NotSent => failed.error,
+        Stage::Rejected if live.alive() => match reload(ctx, live, fallback, 0) {
+            Ok(_) => failed.error,
+            Err(again) => {
+                let error = ToolError::new(
+                    again.error.code,
+                    format!("{}; loading the scripts the session had before failed too: {}", failed.error.message, again.error.message),
+                );
+                end_unknown(st, id, live, ReloadFailed { error, stage: Stage::Unknown })
+            }
+        },
+        _ => end_unknown(st, id, live, failed),
+    };
+    if !live.alive()
+        && let Some(s) = st.0.lock().unwrap_or_else(PoisonError::into_inner).get_mut(id)
+    {
+        detach(s);
+    }
+    Err(error)
+}
+
 fn frida_script_run(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, ToolError> {
     let p: LoadScriptParams = parse_params(params)?;
     if p.wait_ms > 60_000 {
@@ -953,6 +1145,10 @@ fn frida_script_run(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, Tool
     };
     let st = store(ctx);
     let (live, target) = live_of(&st, &p.session_id)?;
+    // One change at a time on a session: the scripts it has, the file and the console stay in step.
+    let cancel = ctx.cancel.clone();
+    let _op = live.exclusive(&|| cancel.is_cancelled())?;
+    live_of(&st, &p.session_id)?;
     let kept: usize = st.0.lock().unwrap_or_else(PoisonError::into_inner).get(&p.session_id).map_or(0, |s| s.scripts.iter().map(|sc| sc.source.len()).sum());
     if kept + script.len() > MAX_SESSION_SCRIPT_BYTES {
         return Err(ToolError::new(ErrorCode::OverLimit, format!("the session's scripts would pass {} MiB together", MAX_SESSION_SCRIPT_BYTES >> 20))
@@ -960,33 +1156,11 @@ fn frida_script_run(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, Tool
     }
     let script_id = new_id("fsc");
     // The script is recorded only once its console has loaded it.
-    let mut scripts = scripts_of(&st, &p.session_id);
+    let before = scripts_of(&st, &p.session_id);
+    let mut scripts = before.clone();
     scripts.push((script_id.clone(), script.clone()));
-    let Reloaded { lines: messages, partial, lost } = match reload(ctx, &live, &scripts, p.wait_ms) {
-        Ok(r) => r,
-        Err(failed) => {
-            // A file Frida refused leaves none of it running: the scripts the session had are
-            // loaded again, or the session is ended when even that can't be confirmed. Nothing
-            // sent leaves the console as it was.
-            let error = match failed.stage {
-                Stage::NotSent => failed.error,
-                Stage::Rejected if live.alive() => {
-                    scripts.pop();
-                    match reload(ctx, &live, &scripts, 0) {
-                        Ok(_) => failed.error,
-                        Err(again) => end_unknown(&st, &p.session_id, &live, ReloadFailed { error: again.error, stage: Stage::Unknown }),
-                    }
-                }
-                _ => end_unknown(&st, &p.session_id, &live, failed),
-            };
-            if !live.alive()
-                && let Some(s) = st.0.lock().unwrap_or_else(PoisonError::into_inner).get_mut(&p.session_id)
-            {
-                detach(s);
-            }
-            return Err(error);
-        }
-    };
+    let Reloaded { lines: messages, partial, lost, from, upto } = reload_or_recover(ctx, &st, &p.session_id, &live, &scripts, &before, p.wait_ms)?;
+    live.mark_shown(from, upto);
     let truncated = messages.len() >= MAX_MESSAGES || lost;
     let mut guard = st.0.lock().unwrap_or_else(PoisonError::into_inner);
     let s = guard.get_mut(&p.session_id).ok_or_else(unknown_session)?;
@@ -1015,7 +1189,12 @@ fn frida_script_run(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, Tool
             "reloads_earlier_scripts",
             "The session's scripts are loaded together, so loading one runs the ones loaded before it again: their start-up lines can repeat in messages.",
         ))
-        .coverage(Coverage::complete(messages.len() as u64))
+        .coverage(if partial || truncated {
+            // The wait was cut short, or lines were cut off or lost: what's here isn't all of it.
+            Coverage { status: CoverageStatus::Partial, examined: Some(messages.len() as u64), total: None, next_offset: None }
+        } else {
+            Coverage::complete(messages.len() as u64)
+        })
         .build()?;
     done(e)
 }
@@ -1024,19 +1203,25 @@ fn frida_session_continue(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput
     let p: SessionIdParams = parse_params(params)?;
     let st = store(ctx);
     let (live, _) = live_of(&st, &p.session_id)?;
+    let cancel = ctx.cancel.clone();
+    let _op = live.exclusive(&|| cancel.is_cancelled())?;
+    live_of(&st, &p.session_id)?;
     let paused = st.0.lock().unwrap_or_else(PoisonError::into_inner).get(&p.session_id).is_some_and(|s| s.state == State::Paused);
     if !paused {
         return value(json!({"session_id": p.session_id, "state": "running", "resumed": false, "note": "it was already running"}));
     }
     let from = live.end_of_feed();
     live.send("%resume")?;
-    // Running once the console answers after it. A resume Frida fails on stops its console
-    // answering, so the session stays paused and the resume can be asked for again.
-    let cancel = ctx.cancel.clone();
-    let (lines, _) = live.settle(from, &|| cancel.is_cancelled())?;
-    if let Some(s) = st.0.lock().unwrap_or_else(PoisonError::into_inner).get_mut(&p.session_id) {
+    // Once %resume is sent the target may run, whether or not the console's answer comes (a
+    // cancel or a timeout while waiting for it), so the session counts as running from here.
+    let answer = live.settle(from, &|| cancel.is_cancelled());
+    if let Some(s) = st.0.lock().unwrap_or_else(PoisonError::into_inner).get_mut(&p.session_id)
+        && s.state == State::Paused
+    {
         s.state = State::Running;
     }
+    let (lines, next) = answer?;
+    live.mark_shown(from, next);
     value(json!({"session_id": p.session_id, "state": "running", "resumed": true, "messages": lines}))
 }
 
@@ -1044,20 +1229,19 @@ fn frida_script_forget(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, T
     let p: UnloadParams = parse_params(params)?;
     let st = store(ctx);
     let (live, _) = live_of(&st, &p.session_id)?;
-    let mut scripts = scripts_of(&st, &p.session_id);
-    let before = scripts.len();
+    let cancel = ctx.cancel.clone();
+    let _op = live.exclusive(&|| cancel.is_cancelled())?;
+    live_of(&st, &p.session_id)?;
+    let had = scripts_of(&st, &p.session_id);
+    let mut scripts = had.clone();
     scripts.retain(|(id, _)| *id != p.script_id);
-    if scripts.len() == before {
+    if scripts.len() == had.len() {
         return Err(ToolError::new(ErrorCode::BadInput, format!("no script {} in that session", p.script_id)));
     }
-    // The record goes only once the console has reloaded without it.
-    // A refused file runs none of the scripts, so the session no longer matches its list.
-    let lines = reload(ctx, &live, &scripts, 0)
-        .map_err(|f| {
-            let stage = if f.stage == Stage::Rejected { Stage::Unknown } else { f.stage };
-            end_unknown(&st, &p.session_id, &live, ReloadFailed { stage, ..f })
-        })?
-        .lines;
+    // The record goes only once the console has reloaded without it. A file Frida refuses is
+    // handled as when a script is run: the scripts the session had are loaded again.
+    let Reloaded { lines, from, upto, .. } = reload_or_recover(ctx, &st, &p.session_id, &live, &scripts, &had, 0)?;
+    live.mark_shown(from, upto);
     if let Some(s) = st.0.lock().unwrap_or_else(PoisonError::into_inner).get_mut(&p.session_id) {
         s.scripts.retain(|sc| sc.script_id != p.script_id);
     }
@@ -1076,19 +1260,20 @@ fn frida_session_show(ctx: &mut Ctx<'_>, params: Value) -> Result<ToolOutput, To
     let (new_output, more_output, dropped) = {
         let feed = s.live.feed.lock().unwrap_or_else(PoisonError::into_inner);
         let mut shown = s.live.shown.lock().unwrap_or_else(PoisonError::into_inner);
-        let dropped = feed.first.saturating_sub(*shown);
-        let mut place = (*shown).max(feed.first);
+        let dropped = feed.first.saturating_sub(shown.upto);
+        let mut place = shown.upto.max(feed.first);
         let mut lines = Vec::new();
         for l in feed.since(place) {
             if lines.len() == MAX_MESSAGES {
                 break;
             }
-            place += 1;
-            if !ours(l) && !l.trim().is_empty() {
+            // What a script run, forget or continue returned isn't returned again.
+            if !shown.returned(place) && !ours(l) && !l.trim().is_empty() {
                 lines.push(l.clone());
             }
+            place += 1;
         }
-        *shown = place;
+        shown.advance(place);
         (lines, place < feed.end(), dropped)
     };
     if !alive {
@@ -1236,7 +1421,7 @@ mod tests {
     #[test]
     fn foreign_code_tools_need_consent() {
         let e = Engine::new(crate::testing::session());
-        for id in ["frida_script_run", "frida_session_continue", "frida_instrument_run"] {
+        for id in ["frida_script_run", "frida_script_forget", "frida_session_continue", "frida_instrument_run"] {
             assert!(e.registry().get(id).unwrap().effects.needs_consent(), "{id} should be consent-gated");
         }
         // Device listing and status do not run foreign code.
@@ -1253,6 +1438,13 @@ mod tests {
         assert_eq!(clean("Are you sure you want to load a new script and discard all current state? [y/N] y"), "y");
         assert_eq!(clean("[USB::Pixel 7::com.app ]-> hello"), "hello", "device names with spaces and colons");
         assert_eq!(clean("array [1, 2] stays"), "array [1, 2] stays");
+        assert_eq!(clean("list[0]-> next"), "list[0]-> next", "arrows in the target's own output stay");
+        assert_eq!(clean("a ]-> b [Local::x ]-> c"), "a ]-> b c", "a stray arrow doesn't hide the prompts after it");
+        let mut shown = Shown::default();
+        shown.mark(5, 8);
+        assert!(shown.returned(6) && !shown.returned(4) && !shown.returned(8));
+        shown.advance(5);
+        assert_eq!(shown.upto, 8, "a returned stretch is skipped once it's reached");
         assert!(ours("\"craft-mark-3\"") && ours("'craft-mark-3'") && !ours("hello 42") && !ours("exit"));
         let mut feed = Feed::default();
         for i in 0..KEPT_LINES + 10 {
@@ -1298,6 +1490,49 @@ mod tests {
         assert!(sel.args().is_err(), "a device id can't be one either");
     }
 
+    /// Run `done` until it says yes; fails after a generous limit, which only a hang reaches.
+    #[cfg(unix)]
+    fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+        let limit = std::time::Instant::now() + Duration::from_secs(20);
+        while !done() {
+            assert!(std::time::Instant::now() < limit, "gave up waiting for {what}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// Look at the session until the hook's output shows; the last look, with what was gathered
+    /// over all of them in its `new_output`.
+    #[cfg(unix)]
+    fn show_until_ticks(ok: &dyn Fn(&str, Value) -> Value, id: &str) -> Value {
+        let mut gathered = Vec::new();
+        let mut last = Value::Null;
+        wait_until("the hook's output", || {
+            last = ok("frida_session_show", json!({"session_id": id}));
+            if let Some(lines) = last["result"]["new_output"].as_array() {
+                gathered.extend(lines.iter().cloned());
+            }
+            gathered.iter().any(|l| l.as_str().is_some_and(|l| l.contains("tick")))
+        });
+        last["result"]["new_output"] = Value::Array(gathered);
+        last
+    }
+
+    /// Whether the program with `pid` has ended: gone, or a zombie its parent hasn't collected.
+    /// A process that can't be looked at isn't gone.
+    #[cfg(unix)]
+    fn program_gone(pid: u64) -> bool {
+        if cfg!(target_os = "linux") {
+            match std::fs::read_to_string(format!("/proc/{pid}/status")) {
+                Ok(status) => status.contains("State:\tZ"),
+                Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+            }
+        } else {
+            let out = std::process::Command::new("ps").args(["-o", "stat=", "-p", &pid.to_string()]).output().expect("ps runs");
+            let stat = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            stat.is_empty() || stat.starts_with('Z')
+        }
+    }
+
     /// A real session against a spawned program, where Frida is installed (opt-in elsewhere):
     /// it spawns paused, a loaded script reports, its hooks keep printing after the target is let
     /// go, a second script reloads the first, and ending it ends the program.
@@ -1322,8 +1557,7 @@ mod tests {
         assert!(messages.contains("first "), "{ran}");
         assert!(!messages.contains("craft-mark") && !messages.contains("]->"), "our markers and the prompt stay out: {messages}");
         assert_eq!(ok("frida_session_continue", json!({"session_id": id}))["result"]["resumed"], true);
-        std::thread::sleep(Duration::from_millis(500));
-        let shown = ok("frida_session_show", json!({"session_id": id}));
+        let shown = show_until_ticks(&ok, &id);
         assert!(shown["result"]["new_output"].to_string().contains("tick"), "the hook kept printing while it ran: {shown}");
         assert_eq!(shown["result"]["console_alive"], true);
         let second =
@@ -1343,8 +1577,7 @@ mod tests {
             (Some(2), Some(true)),
             "the session keeps what it had: {after}"
         );
-        std::thread::sleep(Duration::from_millis(400));
-        let ticking = ok("frida_session_show", json!({"session_id": id}));
+        let ticking = show_until_ticks(&ok, &id);
         assert!(ticking["result"]["new_output"].to_string().contains("tick"), "its scripts run again after the failed load: {ticking}");
         let noisy = ok(
             "frida_script_run",
@@ -1354,10 +1587,7 @@ mod tests {
         let pid = begun["result"]["pid"].as_u64().unwrap();
         let ended = ok("frida_session_end", json!({"session_id": id}));
         assert_eq!(ended["result"]["console_stopped"], true, "{ended}");
-        std::thread::sleep(Duration::from_millis(500));
-        // Gone, or a zombie its new parent hasn't collected yet.
-        let state = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
-        assert!(!cfg!(target_os = "linux") || state.is_empty() || state.contains("State:\tZ"), "the spawned program ended with the session: {state}");
+        wait_until("the spawned program to end with the session", || program_gone(pid));
         assert_eq!(call_err(&e, "frida_session_show", json!({"session_id": id})).code, ErrorCode::BadInput, "an ended session is gone");
         // No such process: Frida's own reason comes back, and no session is left open.
         let refused = e
