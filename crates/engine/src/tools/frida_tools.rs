@@ -1050,10 +1050,20 @@ fn reload(ctx: &Ctx<'_>, live: &Live, scripts: &[(String, Vec<u8>)], wait_ms: u3
         std::thread::sleep(Duration::from_millis(20));
     }
     // What was printed meanwhile is read as it is; another marker could wait on a stopped target.
+    // The lines up to the marker were capped at MAX_MESSAGES, so with that many some may have
+    // been cut off, and where is unknown: none of the stretch counts as returned, and the next
+    // look returns it all.
+    let cut_before = lines.len() >= MAX_MESSAGES;
     let (later, seen) = live.printed_since(next);
     lines.extend(later);
-    // Lines cut off here weren't returned, so they stay for the next look.
-    let upto = if lines.len() > MAX_MESSAGES { next } else { seen };
+    // Lines cut off after the marker weren't returned either, so they stay for the next look.
+    let upto = if cut_before {
+        from
+    } else if lines.len() > MAX_MESSAGES {
+        next
+    } else {
+        seen
+    };
     lines.truncate(MAX_MESSAGES);
     Ok(Reloaded { lines, partial, lost: live.lost_since(from), from, upto })
 }
