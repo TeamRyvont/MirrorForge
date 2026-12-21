@@ -51,10 +51,7 @@
   <sub>A website project: each check says how alike the build is, you approve anything outside the rules, and the plan shows what's left.</sub>
 </p>
 
-> [!NOTE]
-> **ArtCraft is a community of artists from all walks of life.** Painters, photographers,
-> filmmakers, illustrators, designers, animators, hobbyists, and people who picked up a pencil
-> last week. If you make things, you're one of us. **[Come say hi on Discord](https://discord.gg/artcraft).**
+
 
 <p align="center">
   <a href="#how-it-works">How it works</a> ·
@@ -250,10 +247,7 @@ only takes it off the list.
 >   published on the [Releases page](https://github.com/storytold/craft-anything/releases); they are
 >   still alpha.
 >
-> [docs/STATUS.md](docs/STATUS.md) has the detail and how each part was checked,
-> [docs/tool-status.md](docs/tool-status.md) the tool-by-tool checklist, and
-> [docs/ROADMAP.md](docs/ROADMAP.md) the plan, item by item. Please file issues, or tell us what
-> broke on [Discord](https://discord.gg/artcraft).
+
 
 **Responsible use.** Use Craft Anything on software you own or are allowed to examine. It never
 bypasses DRM, logins or anti-cheat. Rebuilds recreate layout, style and behaviour from evidence;
@@ -268,9 +262,6 @@ Choosing "always allow" for `npm` lets every later npm command run without askin
 for a project whose dependencies you trust. To install npm packages without their install scripts,
 run `npm install --ignore-scripts`.
 
-## Downloads
-
-On GitHub, the [latest release](https://github.com/storytold/craft-anything/releases/latest) has every build listed below, and [all releases](https://github.com/storytold/craft-anything/releases) has earlier versions and their notes. `<ver>` in the file names is the version number, and `SHA256SUMS.txt` lists a checksum for every file.
 
 ### Windows
 
@@ -376,33 +367,4 @@ are built against FreeBSD 15.1-STABLE; older FreeBSD versions are not supported.
 | x86_64 | `craft-anything-<ver>-freebsd-x86_64.tar.gz` |
 | aarch64 (ARM64) | `craft-anything-<ver>-freebsd-aarch64.tar.gz` |
 
-### Web (WebAssembly)
-
-| Build | File | Notes |
-|---|---|---|
-| Browser viewer | `craft-anything-web-<ver>.zip` | Says what a file is, in the browser (the file never leaves it); host the folder on any static web server ([packaging/web/README.md](packaging/web/README.md)) |
-
-<br>
-
-<p align="center">
-  <a href="https://discord.gg/artcraft"><img alt="Join the ArtCraft community on Discord" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a>
-</p>
-
-<h3 align="center">Come make things with us</h3>
-
-<p align="center">
-  Our Discord is where artists of every kind hang out: people who paint, shoot, draw, cut film,
-  set type, and people still figuring out what they like to make. Share what you're working on,
-  ask for help, tell us what's broken, or tell us what you wish these tools could do.
-  Whatever your medium and however long you've been at it, you're welcome here.
-</p>
-
-<p align="center">
-  <a href="https://discord.gg/artcraft"><b>discord.gg/artcraft</b></a> ·
-  <a href="https://getartcraft.com/">getartcraft.com</a> ·
-  <a href="https://getartcraft.com/apps">The Crafting Apps</a> ·
-  <a href="https://github.com/storytold/craft-anything">Craft Anything</a>
-</p>
-
----
 
