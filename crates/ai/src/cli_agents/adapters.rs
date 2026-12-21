@@ -412,7 +412,7 @@ impl AgentAdapter for Plain {
 }
 
 /// Claude Code settings with one PostToolUse hook, run after every tool call: our CLI hands over
-/// the notes waiting in `dir` (`craft-anything-cli builder-notes <dir>`). Paths use forward
+/// the notes waiting in `dir` (`mirrorforge-cli builder-notes <dir>`). Paths use forward
 /// slashes and quotes so the hook's shell reads them the same on every platform.
 pub fn notes_hook_settings(cli: &str, dir: &std::path::Path) -> String {
     let fwd = |s: &str| s.replace('\\', "/");
@@ -657,9 +657,9 @@ impl AgentAdapter for ClaudeCode {
                     p.failure = Some(TurnFailure::new(FailureKind::ToolsUnavailable));
                     let status = server.get("status").and_then(Value::as_str).unwrap_or_default();
                     out.push(AgentEvent::Error {
-                        message: format!("Craft Anything's tools did not start in Claude Code (server status: {status})."),
+                        message: format!("MirrorForge's tools did not start in Claude Code (server status: {status})."),
                         remediation: Some(
-                            "Check the Craft Anything CLI and the agent failure log, then start a new build attempt after fixing the tool connection.".into(),
+                            "Check the MirrorForge CLI and the agent failure log, then start a new build attempt after fixing the tool connection.".into(),
                         ),
                         log: None,
                     });
@@ -948,7 +948,7 @@ pub fn claude_names_account(file: &std::path::Path) -> bool {
 /// Longest single request or reply in a handoff; a first brief runs to many thousands.
 const HANDOFF_ENTRY: usize = 1500;
 
-/// A Claude Code session read back as a handoff: the messages Craft Anything sent and the text
+/// A Claude Code session read back as a handoff: the messages MirrorForge sent and the text
 /// the builder answered with, oldest first, leaving out tool calls, their results, thinking and
 /// side tasks. The newest are kept when it's longer than `max` characters.
 pub fn claude_handoff(saved: &str, max: usize) -> Option<String> {
@@ -965,7 +965,7 @@ pub fn claude_handoff(saved: &str, max: usize) -> Option<String> {
         match v.get("type").and_then(Value::as_str) {
             Some("user") => {
                 if let Some(t) = content.and_then(Value::as_str).filter(|t| !t.trim().is_empty()) {
-                    entries.push(format!("Craft Anything asked you: {}", clip(t)));
+                    entries.push(format!("MirrorForge asked you: {}", clip(t)));
                 }
             }
             Some("assistant") => {
@@ -1013,7 +1013,7 @@ impl AgentAdapter for Codex {
     fn check_native_options(&self, options: &BackendOptions, _cwd: Option<&Path>) -> Result<(), ToolError> {
         if options.args.iter().any(|arg| arg == "--ephemeral") {
             return Err(ToolError::invalid("Codex's --ephemeral option does not save conversations for later turns.")
-                .with_remediation("Remove --ephemeral from this backend's arguments so Craft Anything can resume the project's conversation."));
+                .with_remediation("Remove --ephemeral from this backend's arguments so MirrorForge can resume the project's conversation."));
         }
         if options.args.iter().any(|arg| arg == "--worktree") {
             return Err(ToolError::invalid("Codex's --worktree option cannot continue this project's saved conversation.").with_remediation(
@@ -1309,7 +1309,7 @@ pub(crate) fn codex_tool_text(item: &Value, tool: &str, ours: bool) -> String {
         // in the person's own Codex settings, and setup changes nothing for it (#1867).
         if craft_anything_engine::AGENT_APP_PREAPPROVED_TOOLS.contains(&tool) {
             return format!(
-                "Codex blocked {tool}: it can't ask for approval here. Fix: run `craft-anything-cli setup --client codex --yes`, then retry. See docs/codex.md."
+                "Codex blocked {tool}: it can't ask for approval here. Fix: run `mirrorforge-cli setup --client codex --yes`, then retry. See docs/codex.md."
             );
         }
         return format!(
@@ -1409,9 +1409,9 @@ fn ssh_run(host: &str, line: &str, timeout: std::time::Duration, stop: Option<&C
 /// `command -v` only promises a nonzero status for a missing program: 127 is the shell's own "not
 /// found", which [`crate::ssh::diagnose`] turns into how to install it or put it on the PATH.
 /// It prints where the helper is, which [`remote_cli_path`] reads.
-pub(super) const REMOTE_CHECK_LINE: &str = "command -v craft-anything-cli || exit 127";
+pub(super) const REMOTE_CHECK_LINE: &str = "command -v mirrorforge-cli || exit 127";
 
-/// Where `craft-anything-cli` is on `host`, as an absolute path. Claude Code starts the tool server
+/// Where `mirrorforge-cli` is on `host`, as an absolute path. Claude Code starts the tool server
 /// with its own PATH, not the one ssh gave this check: by bare name the server failed on a host
 /// where the check passed ("server status: failed"), and by absolute path it connected. None: the
 /// host didn't say, so the bare name stays and the build's own error explains.
@@ -1483,10 +1483,10 @@ mod remote_path_tests {
 
     #[test]
     fn only_an_absolute_path_is_taken_as_the_helper_location() {
-        assert_eq!(absolute_path_line("/home/a/.cargo/bin/craft-anything-cli\n").as_deref(), Some("/home/a/.cargo/bin/craft-anything-cli"));
-        assert_eq!(absolute_path_line("\n  /opt/ca/craft-anything-cli  \n").as_deref(), Some("/opt/ca/craft-anything-cli"));
-        assert_eq!(absolute_path_line("craft-anything-cli"), None);
-        assert_eq!(absolute_path_line("alias craft-anything-cli='x'"), None);
+        assert_eq!(absolute_path_line("/home/a/.cargo/bin/mirrorforge-cli\n").as_deref(), Some("/home/a/.cargo/bin/mirrorforge-cli"));
+        assert_eq!(absolute_path_line("\n  /opt/ca/mirrorforge-cli  \n").as_deref(), Some("/opt/ca/mirrorforge-cli"));
+        assert_eq!(absolute_path_line("mirrorforge-cli"), None);
+        assert_eq!(absolute_path_line("alias mirrorforge-cli='x'"), None);
         assert_eq!(absolute_path_line(""), None);
     }
 }
@@ -1503,8 +1503,8 @@ fn remote_check(host: &str, stop: Option<&CancelToken>) -> Result<(), ToolError>
 
 /// Map the remote failure onto the fix, reusing the ssh failure wording other remote runs use.
 pub(super) fn remote_failure(host: &str, out: &craft_anything_platform::Output) -> ToolError {
-    if let Some(failure) = crate::ssh::diagnose(host, "craft-anything-cli", crate::ssh::is_git_server(host), out.code, out.stderr_end_text().as_str()) {
-        return ToolError::new(ErrorCode::EngineMissing, format!("Craft Anything can't set up its tools on {host}: {}.", failure.what))
+    if let Some(failure) = crate::ssh::diagnose(host, "mirrorforge-cli", crate::ssh::is_git_server(host), out.code, out.stderr_end_text().as_str()) {
+        return ToolError::new(ErrorCode::EngineMissing, format!("MirrorForge can't set up its tools on {host}: {}.", failure.what))
             .with_remediation(failure.fix);
     }
     let end = out.end_text();
@@ -1512,9 +1512,9 @@ pub(super) fn remote_failure(host: &str, out: &craft_anything_platform::Output) 
     let n = trimmed.chars().count();
     let snippet: String = trimmed.chars().skip(n.saturating_sub(200)).collect();
     let exit = out.code.map_or_else(|| "it was stopped".to_string(), |code| format!("exit {code}"));
-    ToolError::new(ErrorCode::EngineMissing, format!("Craft Anything couldn't set up its tools on {host}: ssh didn't come back as expected ({exit})."))
+    ToolError::new(ErrorCode::EngineMissing, format!("MirrorForge couldn't set up its tools on {host}: ssh didn't come back as expected ({exit})."))
         .with_remediation(if snippet.is_empty() {
-            "Check that craft-anything-cli is on the PATH this ssh session uses, and that the host lets you run programs over ssh.".to_string()
+            "Check that mirrorforge-cli is on the PATH this ssh session uses, and that the host lets you run programs over ssh.".to_string()
         } else {
             format!("ssh said: {snippet}")
         })

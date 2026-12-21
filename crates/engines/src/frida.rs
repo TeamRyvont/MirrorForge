@@ -2,7 +2,7 @@
 //!
 //! This is **not** a native binding: every operation shells out to the Frida CLI through
 //! [`craft_anything_platform::process`] with a deadline and capped output, so a hung or chatty
-//! session can never lock Craft Anything up. Every operation runs with closed stdin except
+//! session can never lock MirrorForge up. Every operation runs with closed stdin except
 //! [`Frida::console`], which pipes stdin and keeps it open for the whole session. The companion
 //! CLIs (`frida-ps`, `frida-ls-devices`) are found next to the located `frida` binary.
 //!

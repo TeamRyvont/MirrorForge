@@ -50,7 +50,7 @@ fn run(port: u16, cmd: &str, timeout: Duration, tries: u32) -> Result<(String, b
     let deadline = Instant::now().checked_add(timeout).ok_or_else(|| ToolError::invalid("The time limit for a Cutter command is too long."))?;
     let agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
-        .user_agent("CraftAnything-dev")
+        .user_agent("MirrorForge-dev")
         .timeout_connect(Some(Duration::from_secs(2)))
         .build()
         .new_agent();

@@ -472,7 +472,7 @@ mod tests {
 
     #[test]
     fn insert_replace_remove_preserve_comments() {
-        let entry = json!({"command": "/opt/craft-anything-cli", "args": ["mcp"], "enabled": true});
+        let entry = json!({"command": "/opt/mirrorforge-cli", "args": ["mcp"], "enabled": true});
         let new = set(FIXTURE, "mcp_servers", "craft-anything", &entry).unwrap();
         assert!(new.contains("# a friend") && new.contains("# tail comment") && new.contains("model: big # inline"));
         let v = parse(&new).unwrap();
@@ -507,7 +507,7 @@ mod tests {
 
     #[test]
     fn a_crlf_file_stays_crlf_and_unrelated_lines_are_byte_identical() {
-        let entry = json!({"command": "/opt/craft-anything-cli", "args": ["mcp"], "enabled": true});
+        let entry = json!({"command": "/opt/mirrorforge-cli", "args": ["mcp"], "enabled": true});
         let text = crlf(FIXTURE);
         let new = set(&text, "mcp_servers", "craft-anything", &entry).unwrap();
         // No bare LF anywhere: every line ends CRLF, ours included.
@@ -550,7 +550,7 @@ mod document_end_regressions {
 
     #[test]
     fn missing_table_is_inserted_before_document_end() {
-        let value = json!({"command": "craft-anything-cli", "args": ["mcp"]});
+        let value = json!({"command": "mirrorforge-cli", "args": ["mcp"]});
         for text in ["model: x\n...\n", "---\nmodel: x\r\n... # end\r\n# tail\r\n"] {
             let output = set(text, "mcp_servers", "craft-anything", &value).unwrap();
             assert_eq!(parse(&output).unwrap()["mcp_servers"]["craft-anything"], value);

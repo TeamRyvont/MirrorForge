@@ -16,7 +16,7 @@ fn qoder_config_dir_override_moves_skills_with_settings() {
     std::fs::create_dir_all(&home).unwrap();
     std::fs::create_dir_all(&custom_qoder).unwrap();
 
-    let cli = dir.path().join(if cfg!(windows) { "craft-anything-cli.exe" } else { "craft-anything-cli" });
+    let cli = dir.path().join(if cfg!(windows) { "mirrorforge-cli.exe" } else { "mirrorforge-cli" });
     std::fs::write(&cli, "").unwrap();
 
     let mut host = Host::with_home(&home);

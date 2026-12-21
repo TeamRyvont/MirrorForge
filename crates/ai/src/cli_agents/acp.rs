@@ -1120,7 +1120,7 @@ mod tests {
         core.start();
         let output = events(core.line(r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"Authentication required"}}"#));
         assert!(
-            matches!(&output[0], AgentEvent::Error { remediation: Some(fix), .. } if fix.contains("copilot login") && fix.contains("restart Craft Anything"))
+            matches!(&output[0], AgentEvent::Error { remediation: Some(fix), .. } if fix.contains("copilot login") && fix.contains("restart MirrorForge"))
         );
     }
 
@@ -1160,7 +1160,7 @@ mod tests {
     }
 
     fn core(resume: Option<&str>) -> AcpCore {
-        let mcp = McpCommand { command: "/opt/ca/craft-anything-cli".into(), args: vec!["mcp".into()], notes: None };
+        let mcp = McpCommand { command: "/opt/ca/mirrorforge-cli".into(), args: vec!["mcp".into()], notes: None };
         AcpCore::new("Gemini", "gemini-cli", "Gemini CLI", PathBuf::from("/w/project"), mcp, resume.map(str::to_string))
     }
 
@@ -1288,7 +1288,7 @@ mod tests {
 
         // A `session/new` refusal with ACP's auth-required code gets the stored-key fix for an
         // agent that takes one, whatever its message says ("Login required" names no key).
-        let mcp = McpCommand { command: "/opt/ca/craft-anything-cli".into(), args: vec!["mcp".into()], notes: None };
+        let mcp = McpCommand { command: "/opt/ca/mirrorforge-cli".into(), args: vec!["mcp".into()], notes: None };
         let mut c = AcpCore::new("Devin", "devin", "Devin", PathBuf::from("/w/project"), mcp, None).with_auth(Some(("devin-browser".into(), "sk-test".into())));
         c.start();
         c.line(r#"{"jsonrpc":"2.0","id":1,"result":{"authMethods":[{"id":"devin-browser"}]}}"#);
@@ -1397,7 +1397,7 @@ printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$prompt
 "#;
         std::fs::write(&program, script).unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let mcp = McpCommand { command: "craft-anything-cli".into(), args: vec!["mcp".into()], notes: None };
+        let mcp = McpCommand { command: "mirrorforge-cli".into(), args: vec!["mcp".into()], notes: None };
         let mut c = AcpConversation::new("Scripted ACP", "gemini-cli", program.display().to_string(), vec![recovery.into()], dir.path().into(), mcp, None)
             .with_preamble("P:".into());
         let finish = |c: &mut AcpConversation| {

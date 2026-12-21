@@ -102,7 +102,7 @@ fn enabling_a_toolset_counts_the_tools_listed() {
 fn numeric_strings_from_an_mcp_caller_are_read_as_numbers() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("image.bin");
-    std::fs::write(&path, b"Craft Anything firmware sample").unwrap();
+    std::fs::write(&path, b"MirrorForge firmware sample").unwrap();
     let mut session = craft_anything_engine::testing::session();
     session.settings.deep_mode = true;
     let engine = Arc::new(Engine::new(session));

@@ -454,7 +454,7 @@ fn agent(timeout: Duration) -> ureq::Agent {
         .http_status_as_error(false)
         // Never follow a redirect: every request stays on the address the person gave.
         .max_redirects(0)
-        .user_agent("CraftAnything")
+        .user_agent("MirrorForge")
         .tls_config(crate::tls_config())
         .timeout_connect(Some(Duration::from_secs(10)))
         .timeout_global(Some(timeout))

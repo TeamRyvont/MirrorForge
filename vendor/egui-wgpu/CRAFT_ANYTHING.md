@@ -1,4 +1,4 @@
-# egui-wgpu 0.37.0, patched for Craft Anything
+# egui-wgpu 0.37.0, patched for MirrorForge
 
 This is a copy of `egui-wgpu` 0.37.0 (from `storytold/egui` `399fc6e`, MIT OR Apache-2.0, see `LICENSE-*`) with one change, used through `[patch."https://github.com/storytold/egui.git"]` in the workspace `Cargo.toml`.
 
@@ -30,7 +30,7 @@ release build):
 | | upstream | patched |
 |---|---|---|
 | Empty egui window, redrawn continuously | 0.25 s, 5.3 G cycles a frame | 0.03 s (the display's rate), 0.4 G cycles |
-| Craft Anything, mouse moving over it | 2.6 frames/s, 5 of 6 cores busy | 13 frames/s, 2.6 cores |
+| MirrorForge, mouse moving over it | 2.6 frames/s, 5 of 6 cores busy | 13 frames/s, 2.6 cores |
 
 A sampled profile of the upstream build put 99% of the process's time in WARP's rasterizer and the code it
 compiles. Screenshots of the app drawn with egui's hardware filtering and with its manual filtering differed

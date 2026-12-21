@@ -1,4 +1,4 @@
-//! `craft-anything-cli`: every tool as a subcommand, the MCP server, setup, doctor and headless chat.
+//! `mirrorforge-cli`: every tool as a subcommand, the MCP server, setup, doctor and headless chat.
 //!
 //! Exit codes: 0 success, 1 the operation failed (a structured error is printed), 2 usage error,
 //! 130 interrupted.
@@ -64,12 +64,12 @@ impl Default for Interrupt {
 
 #[derive(Debug, Parser)]
 #[command(
-    name = "craft-anything-cli",
+    name = "mirrorforge-cli",
     version,
     propagate_version = true,
-    about = "Craft Anything on the command line: every tool, the MCP server, setup and doctor."
+    about = "MirrorForge on the command line: every tool, the MCP server, setup and doctor."
 )]
-#[command(after_help = "Every tool is also a subcommand: `craft-anything-cli commands` lists them, `craft-anything-cli <tool> --help` shows its options.\n\
+#[command(after_help = "Every tool is also a subcommand: `mirrorforge-cli commands` lists them, `mirrorforge-cli <tool> --help` shows its options.\n\
 When a tool has its own --format option (core-target-open, ...), --format after the tool name goes to the tool; pick the output with --output-format (or --format before the tool name). `report` has no format option of its own: use `report --html` for HTML.\n\
 `--json` before a tool name, or bare after it, means `--format json`; `--json '{..}'`, `--json=@file.json` or `--json -` after a tool name gives the tool's parameters. Each option may be given once (list options repeat), a value that starts with - is written `--option=-value`, and `--` ends the options.")]
 pub struct Cli {
@@ -123,18 +123,18 @@ pub enum Command {
         #[arg(long)]
         allow_capture: bool,
         /// A folder where questions and approvals for the person are posted (`core_person_ask`,
-        /// `core_action_approve`); the Craft Anything app answers them.
+        /// `core_action_approve`); the MirrorForge app answers them.
         #[arg(long)]
         inbox: Option<PathBuf>,
         /// Target metadata from the desktop (JSON); repeat for each target, active target last.
         #[arg(long = "target")]
         targets: Vec<String>,
     },
-    /// Connect Craft Anything to your coding-agent apps.
+    /// Connect MirrorForge to your coding-agent apps.
     Setup(setup_cmd::SetupArgs),
     /// Check the install, registrations, engines, AI backends and the MCP server.
     Doctor(setup_cmd::DoctorArgs),
-    /// Remove Craft Anything's registrations and skill from agent apps.
+    /// Remove MirrorForge's registrations and skill from agent apps.
     Uninstall(setup_cmd::UninstallArgs),
     /// List every tool.
     Commands,
@@ -170,7 +170,7 @@ pub enum Command {
     /// added while it works (printed as the hook's JSON; nothing when none wait).
     #[command(hide = true)]
     BuilderNotes { dir: PathBuf },
-    /// Run a tool by name: `craft-anything-cli <tool> [path] [--key value] [--json '{..}' | @file.json | -]`.
+    /// Run a tool by name: `mirrorforge-cli <tool> [path] [--key value] [--json '{..}' | @file.json | -]`.
     #[command(external_subcommand)]
     Tool(Vec<String>),
 }
@@ -334,7 +334,7 @@ pub struct Context {
     /// The machine `setup`, `doctor` and `uninstall` configure; `None`: [`Host::current`].
     pub host: Option<craft_anything_setup::Host>,
     /// The program and arguments `setup` registers with each client; `None`: this computer's
-    /// `craft-anything-cli mcp` ([`craft_anything_setup::default_command`]).
+    /// `mirrorforge-cli mcp` ([`craft_anything_setup::default_command`]).
     pub mcp_command: Option<Vec<String>>,
     /// What standard input holds, for the commands that read answers or a key from it; `None`:
     /// the real standard input.
@@ -491,7 +491,7 @@ pub fn call_options(cli: &Cli, cancel: &CancelToken) -> CallOptions<'static> {
     CallOptions::new(caller()).with_consent(consent).with_cancel(cancel.clone())
 }
 
-/// The person, unless a coding agent Craft Anything started is running this CLI (it then calls
+/// The person, unless a coding agent MirrorForge started is running this CLI (it then calls
 /// tools as an agent, which can't loosen a project's approvals).
 fn caller() -> Caller {
     if std::env::var_os(craft_anything_engine::AGENT_ENV).is_some() { Caller::Agent } else { Caller::Cli }
@@ -504,21 +504,21 @@ fn allow_run_for(io: &mut Io<'_>, caller: Caller, asked: bool) -> bool {
     if asked && caller == Caller::Agent {
         errln!(
             io,
-            "craft-anything-cli: --allow-run is ignored: a coding agent started by Craft Anything is running this command, and only the person can allow tools that run code or change this computer. Ask the person to approve it in the app, or to run the command themselves."
+            "mirrorforge-cli: --allow-run is ignored: a coding agent started by MirrorForge is running this command, and only the person can allow tools that run code or change this computer. Ask the person to approve it in the app, or to run the command themselves."
         );
         return false;
     }
     asked
 }
 
-/// Tells a coding agent Craft Anything started, on stderr, that `--deep` is ignored: its run stays in
+/// Tells a coding agent MirrorForge started, on stderr, that `--deep` is ignored: its run stays in
 /// Clean room. Said once per command by the caller that parsed the `--deep`.
 fn deep_refusal_notice(io: &mut Io<'_>, asked: Option<bool>) {
     let agent_env = std::env::var_os(craft_anything_engine::AGENT_ENV);
     if craft_anything_engine::cli_run_mode(agent_env.as_deref(), asked).deep_refused {
         errln!(
             io,
-            "craft-anything-cli: --deep is ignored: a coding agent started by Craft Anything is running this command in a Clean room run, so it stays in Clean room. The person can start a Deep run in the app."
+            "mirrorforge-cli: --deep is ignored: a coding agent started by MirrorForge is running this command in a Clean room run, so it stays in Clean room. The person can start a Deep run in the app."
         );
     }
 }
@@ -896,7 +896,7 @@ fn report(io: &mut Io<'_>, cli: &Cli, path: Option<&str>, format: &str, out_file
     }
 }
 
-/// Runs `craft-anything-cli <tool> [options] [arguments]`. The global flags written after the tool's name are
+/// Runs `mirrorforge-cli <tool> [options] [arguments]`. The global flags written after the tool's name are
 /// read first, so the engine is built with them; tool_args then checks every word against the tool's schema
 /// (and takes `--project`, and a bare `--json`, itself) before anything runs.
 fn tool(io: &mut Io<'_>, cli: &Cli, args: &[String], f: Format) -> i32 {
@@ -958,7 +958,7 @@ fn tool(io: &mut Io<'_>, cli: &Cli, args: &[String], f: Format) -> i32 {
         Err(e) => return usage(io, e),
     };
     if inv.version {
-        io.line(&format!("craft-anything-cli {} {}", spec.cli_name(), env!("CARGO_PKG_VERSION")));
+        io.line(&format!("mirrorforge-cli {} {}", spec.cli_name(), env!("CARGO_PKG_VERSION")));
         return 0;
     }
     if inv.help {

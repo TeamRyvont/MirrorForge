@@ -4,11 +4,11 @@
 use craft_anything_setup::{ActionKind, CheckStatus, DoctorRequest, Host, Os, PlanRequest, apply, clients, config, doctor, is_owned_entry, plan, uninstall};
 use serde_json::json;
 
-/// Create an isolated Linux-layout host in `dir` with a dummy `craft-anything-cli` binary.
+/// Create an isolated Linux-layout host in `dir` with a dummy `mirrorforge-cli` binary.
 fn test_host(dir: &std::path::Path) -> (Host, Vec<String>) {
     let mut host = Host::with_home(dir);
     host.os = Os::Linux;
-    let cli = dir.join("bin").join("craft-anything-cli");
+    let cli = dir.join("bin").join("mirrorforge-cli");
     std::fs::create_dir_all(cli.parent().expect("bin parent")).expect("create bin dir");
     std::fs::write(&cli, "#!/bin/sh\n").expect("write dummy cli");
     (host, vec![cli.display().to_string(), "mcp".into()])

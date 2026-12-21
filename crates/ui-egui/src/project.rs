@@ -1404,7 +1404,7 @@ fn limits_card(app: &mut CraftApp, ui: &mut Ui, ws: &Workspace) {
         }
         None => {}
     }
-    // Only what Craft Anything's own builder is billed on a key counts (the check's own rule).
+    // Only what MirrorForge's own builder is billed on a key counts (the check's own rule).
     let not_counted = |b: &craft_anything_ai::BackendConfig| match craft_anything_ai::billing_of(b) {
         craft_anything_ai::Billing::ApiKey => None,
         // Over SSH, what the agent is billed to isn't checked, so the limit doesn't hold it (R5.3).

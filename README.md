@@ -87,7 +87,7 @@ Get the latest version from **[Releases](https://github.com/TeamRyvont/MirrorFor
 | macOS, Intel | `MirrorForge-macos-x86_64.zip` | Same as above |
 | Linux (64-bit) | `MirrorForge-linux-x86_64.tar.gz` | `tar xzf` it, then run `./MirrorForge` |
 
-Keep the `craft-anything-cli` helper in the same folder as MirrorForge: the builder needs it.
+Keep the `mirrorforge-cli` helper in the same folder as MirrorForge: the builder needs it.
 The builds aren't code-signed yet, so Windows SmartScreen and macOS ask once before the first start.
 
 ## How to use
@@ -115,11 +115,11 @@ Then:
 ```sh
 git clone https://github.com/TeamRyvont/MirrorForge.git
 cd MirrorForge
-cargo build --release -p craft-anything -p craft-anything-cli
+cargo build --release -p craft-anything -p mirrorforge-cli
 ```
 
 The app is `target/release/craft-anything` (`craft-anything.exe` on Windows). Rename it to
-MirrorForge if you like, and keep `craft-anything-cli` next to it.
+MirrorForge if you like, and keep `mirrorforge-cli` next to it.
 
 Every push to `main` builds all four systems on GitHub Actions; a tag like `v0.7.1` publishes them
 as a release.

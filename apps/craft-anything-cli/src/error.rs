@@ -10,16 +10,16 @@ pub enum UsageError {
     MissingCommand,
     #[error("--deep and --clean-room can't be used together")]
     DeepAndCleanRoom,
-    #[error("unknown command {0:?}. Run `craft-anything-cli commands` to list tools, or --help for built-in commands.")]
+    #[error("unknown command {0:?}. Run `mirrorforge-cli commands` to list tools, or --help for built-in commands.")]
     UnknownCommand(String),
     /// A bad `--log` value, or a bad `CRAFT_ANYTHING_LOG` (named as the variable).
     #[error("{0}")]
     Log(String),
-    #[error("mcp serves this process's own standard input and output: run the craft-anything-cli binary, not a call with given writers or input")]
+    #[error("mcp serves this process's own standard input and output: run the mirrorforge-cli binary, not a call with given writers or input")]
     McpNeedsProcessStdio,
     #[error("--output-format needs one of json, jsonl, md, text, csv, tsv")]
     OutputFormat,
-    #[error("{command} needs a target: craft-anything-cli {command} <path> …")]
+    #[error("{command} needs a target: mirrorforge-cli {command} <path> …")]
     NeedsTarget { command: String },
     #[error("--kind must be one of anthropic, openai, openrouter, openai_compatible, agent_cli")]
     AiKind,

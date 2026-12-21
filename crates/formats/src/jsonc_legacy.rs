@@ -536,7 +536,7 @@ mod tests {
     #[test]
     fn insert_keeps_comments_and_reparses() {
         let d = parse(FIXTURE, false).unwrap();
-        let new = d.set(&["mcpServers", "craft-anything"], &json!({"command": "/x/craft-anything-cli", "args": ["mcp"]})).unwrap();
+        let new = d.set(&["mcpServers", "craft-anything"], &json!({"command": "/x/mirrorforge-cli", "args": ["mcp"]})).unwrap();
         assert!(new.contains("// keep me") && new.contains("/* theme */") && new.contains("// user settings"));
         let d2 = parse(&new, false).unwrap();
         assert_eq!(d2.get(&["mcpServers", "craft-anything", "args"]), Some(json!(["mcp"])));

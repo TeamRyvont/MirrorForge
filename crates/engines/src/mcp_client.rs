@@ -1,4 +1,4 @@
-//! A small client for external MCP servers, so their tools can be offered as Craft Anything
+//! A small client for external MCP servers, so their tools can be offered as MirrorForge
 //! tools. Two transports implement [`Transport`]: a local server over stdio (newline-delimited
 //! JSON-RPC 2.0), run through `craft_anything_platform::process` like every external program and
 //! killed when the client is dropped; and a remote server over Streamable HTTP (JSON or
@@ -350,7 +350,7 @@ impl Http {
             .https_only(self.https)
             .http_status_as_error(false)
             .max_redirects(0)
-            .user_agent("CraftAnything")
+            .user_agent("MirrorForge")
             .tls_config(crate::tls_config())
             .timeout_connect(Some(Duration::from_secs(20)));
         if !self.https {

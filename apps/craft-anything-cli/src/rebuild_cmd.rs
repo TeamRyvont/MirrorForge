@@ -155,7 +155,7 @@ fn run(io: &mut Io<'_>, cli: &Cli, a: &RebuildArgs) -> Result<bool, ToolError> {
             if agent && a.generate_assets {
                 errln!(
                     io,
-                    "craft-anything-cli: --generate-assets is ignored: a coding agent started by Craft Anything is running this command, and only the person can turn on generated assets. The project starts with them off."
+                    "mirrorforge-cli: --generate-assets is ignored: a coding agent started by MirrorForge is running this command, and only the person can turn on generated assets. The project starts with them off."
                 );
             }
             let generate_assets = a.generate_assets && !agent;

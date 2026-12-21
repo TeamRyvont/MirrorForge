@@ -2045,7 +2045,7 @@ mod tests {
     fn settings_that_didnt_load_are_said_at_startup() {
         let loaded = craft_anything_engine::Settings::default();
         assert_eq!(not_loaded_warning(&loaded), None);
-        let why = r"C:\Users\me\AppData\Roaming\Craft Anything\config.toml couldn't be read (access denied)";
+        let why = r"C:\Users\me\AppData\Roaming\MirrorForge\config.toml couldn't be read (access denied)";
         let standing_in = craft_anything_engine::Settings { not_loaded: Some(why.into()), ..Default::default() };
         let said = not_loaded_warning(&standing_in).unwrap();
         assert!(said.contains("config.toml") && said.contains("access denied"), "{said}");

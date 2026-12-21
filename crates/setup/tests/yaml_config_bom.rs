@@ -15,7 +15,7 @@ fn a_byte_order_mark_is_not_part_of_the_first_key() {
 /// that hides the first from the app, and removing it gives the file back byte for byte.
 #[test]
 fn a_config_with_a_byte_order_mark_gets_one_table() {
-    let entry = json!({"command": "/b/craft-anything-cli", "args": ["mcp"], "enabled": true});
+    let entry = json!({"command": "/b/mirrorforge-cli", "args": ["mcp"], "enabled": true});
     for eol in ["\n", "\r\n"] {
         let original = format!("{BOM}mcp_servers:{eol}  other:{eol}    command: o{eol}model: x{eol}");
         let new = set(&original, "mcp_servers", "craft-anything", &entry).unwrap();

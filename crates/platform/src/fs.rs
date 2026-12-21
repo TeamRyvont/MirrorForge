@@ -96,7 +96,7 @@ pub fn lock_exclusive(path: &Path, wait: std::time::Duration, cancel: Option<&cr
             Err(std::fs::TryLockError::WouldBlock) if started.elapsed() < wait => std::thread::sleep(LOCK_POLL),
             Err(std::fs::TryLockError::WouldBlock) => {
                 return Err(ToolError::new(ErrorCode::TimedOut, format!("{} stayed locked by another program for {} s.", path.display(), wait.as_secs_f32()))
-                    .with_remediation("Another Craft Anything window, CLI or run is writing the same file. Try again in a moment; nothing was changed."));
+                    .with_remediation("Another MirrorForge window, CLI or run is writing the same file. Try again in a moment; nothing was changed."));
             }
             Err(std::fs::TryLockError::Error(e)) => return Err(ToolError::io(path.display(), e)),
         }

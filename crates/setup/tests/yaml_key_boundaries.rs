@@ -7,12 +7,12 @@ use serde_json::json;
 #[test]
 fn standard_block_mapping_edits_preserve_comments() {
     let input = "# top\nmcp_servers:\n  # existing\n  other:\n    command: keep\n";
-    let entry = json!({"command": "craft-anything-cli", "args": ["mcp"]});
+    let entry = json!({"command": "mirrorforge-cli", "args": ["mcp"]});
     let updated = yaml::set(input, "mcp_servers", "craft-anything", &entry).unwrap();
     assert!(updated.contains("# top") && updated.contains("# existing"));
     let parsed = yaml::parse(&updated).unwrap();
     assert_eq!(parsed["mcp_servers"]["other"]["command"], "keep");
-    assert_eq!(parsed["mcp_servers"]["craft-anything"]["command"], "craft-anything-cli");
+    assert_eq!(parsed["mcp_servers"]["craft-anything"]["command"], "mirrorforge-cli");
 }
 
 /// Top-level and child keys with spaces or tabs before `:` must update in place instead of duplicating blocks.
@@ -41,10 +41,10 @@ fn spaced_colons_on_table_and_child_keys_edit_in_place() {
 fn quoted_table_headers_with_empty_flow_mappings_expand_in_place() {
     for header in ["\"mcp_servers\" : {} # empty", "mcp_servers\t: {} # tabbed", "'mcp_servers' : ~"] {
         let input = format!("model: fast\n{header}\n");
-        let entry = json!({"command": "craft-anything-cli"});
+        let entry = json!({"command": "mirrorforge-cli"});
         let updated = yaml::set(&input, "mcp_servers", "craft-anything", &entry).unwrap();
         let parsed = yaml::parse(&updated).unwrap();
-        assert_eq!(parsed["mcp_servers"]["craft-anything"]["command"], "craft-anything-cli", "header: {header}\n{updated}");
+        assert_eq!(parsed["mcp_servers"]["craft-anything"]["command"], "mirrorforge-cli", "header: {header}\n{updated}");
         assert_eq!(parsed["mcp_servers"].as_object().unwrap().len(), 1);
     }
 }

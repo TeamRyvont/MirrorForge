@@ -186,7 +186,7 @@ impl Fal {
 fn agent(timeout: Duration) -> ureq::Agent {
     ureq::Agent::config_builder()
         .http_status_as_error(false)
-        .user_agent("CraftAnything")
+        .user_agent("MirrorForge")
         .tls_config(crate::tls_config())
         .timeout_connect(Some(Duration::from_secs(20)))
         .timeout_recv_response(Some(timeout))

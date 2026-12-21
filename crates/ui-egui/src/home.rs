@@ -68,7 +68,7 @@ pub fn show(app: &mut CraftApp, ui: &mut Ui) {
     });
 }
 
-/// One line saying a newer Craft Anything was found, with the way to get it; the person can wave
+/// One line saying a newer MirrorForge was found, with the way to get it; the person can wave
 /// it away for this session. The buttons sit on their own row, so the words never run under them.
 #[cfg(not(target_arch = "wasm32"))]
 fn update_notice(app: &mut CraftApp, ui: &mut Ui) {

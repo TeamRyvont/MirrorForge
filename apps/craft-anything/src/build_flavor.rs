@@ -1,4 +1,4 @@
-//! Build-time channel and `craft-nightly` profile specification for Craft Anything.
+//! Build-time channel and `craft-nightly` profile specification for MirrorForge.
 
 use craft_nightly::AppProfileSpec;
 pub use craft_nightly::BuildFlavor;
@@ -11,7 +11,7 @@ pub const COMPILED: BuildFlavor = if cfg!(craft_anything_nightly_v1) { BuildFlav
 pub fn profile_spec() -> AppProfileSpec {
     AppProfileSpec {
         app_id: APP_ID,
-        display_name: "Craft Anything",
+        display_name: "MirrorForge",
         stable_dir_names: &["craft-anything"],
         stable_package_id: "ai.storyteller.craft-anything",
         nightly_package_id: "ai.storyteller.craft-anything.nightly",
@@ -31,7 +31,7 @@ fn extra_forbidden_roots() -> Vec<PathBuf> {
             if let Some(base) = std::env::var_os(key).filter(|v| !v.is_empty()) {
                 let path = PathBuf::from(base);
                 if path.is_absolute() {
-                    roots.push(path.join("ArtCraft").join("Craft Anything"));
+                    roots.push(path.join("ArtCraft").join("MirrorForge"));
                 }
             }
         }
@@ -52,14 +52,14 @@ fn extra_forbidden_roots() -> Vec<PathBuf> {
 
     #[cfg(target_os = "macos")]
     {
-        let mut roots = vec![PathBuf::from("/Applications/Craft Anything.app")];
+        let mut roots = vec![PathBuf::from("/Applications/MirrorForge.app")];
         if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
             let path = PathBuf::from(home);
             if path.is_absolute() {
                 let library = path.join("Library");
                 roots.push(library.join("Preferences/ai.storyteller.craft-anything.plist"));
                 roots.push(library.join("Saved Application State/ai.storyteller.craft-anything.savedState"));
-                roots.push(path.join("Applications/Craft Anything.app"));
+                roots.push(path.join("Applications/MirrorForge.app"));
             }
         }
         roots

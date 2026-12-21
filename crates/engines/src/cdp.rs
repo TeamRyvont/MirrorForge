@@ -162,7 +162,7 @@ fn connect_tcp(ep: &Endpoint, dl: &Deadline) -> Result<TcpStream, ToolError> {
 pub fn http_get(ep: &Endpoint, path: &str, dl: &Deadline) -> Result<(u16, Vec<u8>), ToolError> {
     let mut stream = connect_tcp(ep, dl)?;
     let req = format!(
-        "GET {path} HTTP/1.1\r\nHost: {}:{}\r\nUser-Agent: CraftAnything-dev\r\nAccept: application/json\r\nConnection: close\r\n\r\n",
+        "GET {path} HTTP/1.1\r\nHost: {}:{}\r\nUser-Agent: MirrorForge-dev\r\nAccept: application/json\r\nConnection: close\r\n\r\n",
         host_only(&ep.host),
         ep.port
     );
@@ -353,7 +353,7 @@ impl WsConn {
         fill_random(&mut key_bytes);
         let key = base64_encode(&key_bytes);
         let req = format!(
-            "GET {} HTTP/1.1\r\nHost: {}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\nUser-Agent: CraftAnything-dev\r\n\r\n",
+            "GET {} HTTP/1.1\r\nHost: {}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\nUser-Agent: MirrorForge-dev\r\n\r\n",
             target.path, target.host_header
         );
         stream.set_write_timeout(Some(dl.remaining()?)).map_err(|e| ToolError::internal(e.to_string()))?;

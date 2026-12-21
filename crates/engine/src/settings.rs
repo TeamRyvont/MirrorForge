@@ -194,13 +194,13 @@ pub struct Settings {
     /// (`native_window_capture` into capture/window.png). Off by default: it runs the person's
     /// program.
     pub runtime_study: bool,
-    /// Check quietly for a newer Craft Anything when the app opens, and say so on Home.
+    /// Check quietly for a newer MirrorForge when the app opens, and say so on Home.
     /// The requests carry no personal information, but their servers see network metadata such as the
     /// public IP address; a failure is silent.
     pub check_for_updates: bool,
     /// Recently opened projects and targets.
     pub recent: Vec<PathBuf>,
-    /// Where new projects are created; `None` = `Documents/Craft Anything`.
+    /// Where new projects are created; `None` = `Documents/MirrorForge`.
     pub projects_dir: Option<PathBuf>,
     /// More places projects are listed from: folders of projects, or projects started in a folder
     /// the person picked (added when they start one there).
@@ -210,7 +210,7 @@ pub struct Settings {
     pub existing_files: Option<crate::workspace::ExistingFiles>,
     /// Generated game assets: the budget a new project starts with and the picture model.
     pub assets: AssetSettings,
-    /// External MCP servers whose tools are offered as Craft Anything tools (`[[plugins.mcp]]`).
+    /// External MCP servers whose tools are offered as MirrorForge tools (`[[plugins.mcp]]`).
     pub plugins: crate::plugins::PluginSettings,
     /// How builds are checked and when refining stops (`[build]`).
     pub build: BuildSettings,
@@ -269,9 +269,9 @@ fn save_lock_path(path: &Path) -> PathBuf {
 fn newer_on_disk(path: &Path, version: u32) -> ToolError {
     ToolError::new(
         ErrorCode::BadSettings,
-        format!("{} was written by a newer Craft Anything (version {version}), so this one doesn't change it.", path.display()),
+        format!("{} was written by a newer MirrorForge (version {version}), so this one doesn't change it.", path.display()),
     )
-    .with_remediation("Update Craft Anything to change settings, or move config.toml aside to start fresh. Nothing was written.")
+    .with_remediation("Update MirrorForge to change settings, or move config.toml aside to start fresh. Nothing was written.")
 }
 
 /// Apply to `onto` every key that `next` changed from `base`: tables key by key, anything else
@@ -737,7 +737,7 @@ impl Settings {
         let e = match read {
             Ok(s) => {
                 if s.version > SETTINGS_VERSION {
-                    log::warn!("{} is from a newer Craft Anything (version {}); changes won't be saved over it", path.display(), s.version);
+                    log::warn!("{} is from a newer MirrorForge (version {}); changes won't be saved over it", path.display(), s.version);
                 }
                 return s;
             }
@@ -749,7 +749,7 @@ impl Settings {
             .and_then(|t| t.get("version").and_then(toml::Value::as_integer))
             .and_then(|n| u32::try_from(n).ok());
         if let Some(version) = newer.filter(|v| *v > SETTINGS_VERSION) {
-            log::warn!("{} is from a newer Craft Anything (version {version}) and unreadable here ({e}); using defaults without saving", path.display());
+            log::warn!("{} is from a newer MirrorForge (version {version}) and unreadable here ({e}); using defaults without saving", path.display());
             return Settings { version, ..Settings::default() };
         }
         match set_aside(path) {
@@ -830,7 +830,7 @@ impl Settings {
             Err(e) => return Err(ToolError::io(path.display(), e)),
         };
         if current.version > SETTINGS_VERSION || pending.version > SETTINGS_VERSION {
-            return Err(ToolError::new(ErrorCode::BadSettings, "Update Craft Anything to recover settings saved by a newer version."));
+            return Err(ToolError::new(ErrorCode::BadSettings, "Update MirrorForge to recover settings saved by a newer version."));
         }
         pending.ai = current.ai;
         // The deferred edits replace the file whole, keeping only its AI table.
@@ -876,7 +876,7 @@ impl Settings {
     fn check_savable(&self, path: &Path) -> Result<(), ToolError> {
         if let Some(why) = &self.not_loaded {
             return Err(ToolError::new(ErrorCode::BadSettings, format!("Settings weren't saved: {why}, so these are defaults standing in for it."))
-                .with_remediation("Nothing was written. Make that file readable or move it aside, then start Craft Anything again."));
+                .with_remediation("Nothing was written. Make that file readable or move it aside, then start MirrorForge again."));
         }
         if self.version > SETTINGS_VERSION {
             return Err(newer_on_disk(path, self.version));

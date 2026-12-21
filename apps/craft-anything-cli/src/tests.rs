@@ -10,7 +10,7 @@ struct Ran {
 
 fn invoke(args: &[&str]) -> Ran {
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let code = run(std::iter::once("craft-anything-cli").chain(args.iter().copied()), &mut out, &mut err);
+    let code = run(std::iter::once("mirrorforge-cli").chain(args.iter().copied()), &mut out, &mut err);
     Ran { code, out: String::from_utf8_lossy(&out).into_owned(), err: String::from_utf8_lossy(&err).into_owned() }
 }
 
@@ -59,7 +59,7 @@ fn usage_errors_exit_2_with_the_message_on_stderr_and_nothing_on_stdout() {
 #[test]
 fn a_documented_repeatable_flag_is_accepted_twice() {
     // `--client` is repeatable: both values reach the command.
-    let matches = super::command().try_get_matches_from(["craft-anything-cli", "doctor", "--client", "claude_code", "--client", "codex"]).unwrap();
+    let matches = super::command().try_get_matches_from(["mirrorforge-cli", "doctor", "--client", "claude_code", "--client", "codex"]).unwrap();
     let cli = <super::Cli as clap::FromArgMatches>::from_arg_matches(&matches).unwrap();
     let super::Command::Doctor(args) = cli.command else { panic!("not the doctor command") };
     assert_eq!(args.clients, ["claude_code", "codex"]);
@@ -113,7 +113,7 @@ fn a_tool_prints_its_result_and_its_help() {
     serde_json::from_str::<serde_json::Value>(&r.out).unwrap();
     let h = invoke(&["core-session-show", "--help"]);
     assert_eq!(h.code, 0);
-    assert!(h.out.contains("Usage: craft-anything-cli core-session-show"), "{}", h.out);
+    assert!(h.out.contains("Usage: mirrorforge-cli core-session-show"), "{}", h.out);
 }
 
 #[test]
@@ -132,7 +132,7 @@ fn an_unknown_tool_or_a_bad_tool_option_is_a_usage_error() {
 
 #[test]
 fn a_command_that_fails_exits_1_with_the_error_on_both_streams() {
-    let gone = std::env::temp_dir().join("craft-anything-cli-no-such-file.bin");
+    let gone = std::env::temp_dir().join("mirrorforge-cli-no-such-file.bin");
     let r = invoke(&["triage", gone.to_str().unwrap()]);
     assert_eq!(r.code, 1, "{}", r.err);
     assert!(r.out.contains("\"error\""), "{}", r.out);
@@ -172,7 +172,7 @@ fn sandbox() -> (tempfile::TempDir, crate::Context) {
         config_dir: Some(dir.path().join("config")),
         host: Some(host),
         // Inside the folder of the test and never created, so the program is missing on every computer.
-        mcp_command: Some(vec![dir.path().join("absent/craft-anything-cli").display().to_string(), "mcp".into()]),
+        mcp_command: Some(vec![dir.path().join("absent/mirrorforge-cli").display().to_string(), "mcp".into()]),
         stdin: None,
         // Nothing installed here, whatever this computer has.
         detected: Some(Default::default()),
@@ -185,7 +185,7 @@ fn sandbox() -> (tempfile::TempDir, crate::Context) {
 
 fn invoke_in(context: &crate::Context, args: &[&str]) -> Ran {
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let code = crate::run_in(std::iter::once("craft-anything-cli").chain(args.iter().copied()), &mut out, &mut err, context.clone());
+    let code = crate::run_in(std::iter::once("mirrorforge-cli").chain(args.iter().copied()), &mut out, &mut err, context.clone());
     Ran { code, out: String::from_utf8_lossy(&out).into_owned(), err: String::from_utf8_lossy(&err).into_owned() }
 }
 
@@ -305,7 +305,7 @@ fn chat_and_rebuild_say_what_is_missing() {
 fn setup_doctor_and_uninstall_work_on_the_given_home() {
     let (dir, cx) = sandbox();
     let claude = dir.path().join("home/.claude.json");
-    let program = dir.path().join("absent/craft-anything-cli").display().to_string();
+    let program = dir.path().join("absent/mirrorforge-cli").display().to_string();
     let planned = invoke_in(&cx, &["setup", "--dry-run", "--client", "claude_code"]);
     assert_eq!(planned.code, 0, "{}", planned.err);
     assert_eq!(json(&planned)["status"], "planned");
@@ -481,7 +481,7 @@ fn a_project_folder_is_created_then_opened_again() {
 #[test]
 fn the_log_value_is_checked_after_parsing_and_the_flag_is_named_when_typed() {
     let resolve = |args: &[&str]| {
-        let matches = super::command().try_get_matches_from(std::iter::once("craft-anything-cli").chain(args.iter().copied())).unwrap();
+        let matches = super::command().try_get_matches_from(std::iter::once("mirrorforge-cli").chain(args.iter().copied())).unwrap();
         super::resolve_log(&matches)
     };
     assert_eq!(resolve(&["commands"]), Ok(None));
@@ -537,7 +537,7 @@ impl std::io::Write for Broken {
 #[test]
 fn output_that_cannot_be_written_is_a_failure_except_for_a_closed_pipe() {
     let (_dir, cx) = sandbox();
-    let args = ["craft-anything-cli", "ai", "list"];
+    let args = ["mirrorforge-cli", "ai", "list"];
     let mut err = Vec::new();
     let full = crate::run_in(args, &mut Broken(std::io::ErrorKind::StorageFull), &mut err, cx.clone());
     assert_eq!(full, 1, "the caller got nothing: not a success");
@@ -558,10 +558,10 @@ fn output_that_cannot_be_written_is_a_failure_except_for_a_closed_pipe() {
 fn mcp_is_refused_by_a_run_that_is_not_the_binarys() {
     // `run` writes to the caller's writers; the process's stdin and stdout belong to the binary.
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let code = run(["craft-anything-cli", "mcp"], &mut out, &mut err);
+    let code = run(["mirrorforge-cli", "mcp"], &mut out, &mut err);
     assert_eq!(code, 2, "{}", String::from_utf8_lossy(&err));
     assert!(out.is_empty(), "nothing is served on the caller's writers");
-    assert!(String::from_utf8_lossy(&err).contains("craft-anything-cli binary"), "{}", String::from_utf8_lossy(&err));
+    assert!(String::from_utf8_lossy(&err).contains("mirrorforge-cli binary"), "{}", String::from_utf8_lossy(&err));
 }
 
 #[test]
@@ -570,7 +570,7 @@ fn the_builder_hook_fails_when_it_cannot_hand_over_its_note() {
     let notes = dir.path().join("notes");
     let notes_arg = notes.display().to_string();
     let (_dir, cx) = sandbox();
-    let args = ["craft-anything-cli", "builder-notes", notes_arg.as_str()];
+    let args = ["mirrorforge-cli", "builder-notes", notes_arg.as_str()];
     // Nothing waits: nothing to print, success, even if the writer is broken.
     assert_eq!(crate::run_in(args, &mut Broken(std::io::ErrorKind::StorageFull), &mut Vec::new(), cx.clone()), 0);
     craft_anything_ai::rebuild::notes::hand_over(&notes, 1, "make it blue", None).unwrap();

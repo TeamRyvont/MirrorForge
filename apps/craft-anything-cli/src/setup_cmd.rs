@@ -129,7 +129,7 @@ pub fn setup(io: &mut Io<'_>, context: &crate::Context, a: &SetupArgs, f: Format
         }
         io.line(&format!("status: {}", report.status));
         if !report.restart.is_empty() {
-            io.line(&format!("Restart {} to load Craft Anything.", report.restart.join(", ")));
+            io.line(&format!("Restart {} to load MirrorForge.", report.restart.join(", ")));
         }
     } else {
         io.emit(&serde_json::to_value(&report).unwrap_or(Value::Null), f);

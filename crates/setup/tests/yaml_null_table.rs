@@ -5,7 +5,7 @@ use serde_json::json;
 /// `mcp_servers: {}` or nothing after the colon. Our entry goes into it.
 #[test]
 fn a_null_table_takes_our_entry() {
-    let entry = json!({"command": "/b/craft-anything-cli", "args": ["mcp"], "enabled": true});
+    let entry = json!({"command": "/b/mirrorforge-cli", "args": ["mcp"], "enabled": true});
     for value in ["null", "~", "null # none yet", "~  # none yet"] {
         let original = format!("model: x\nmcp_servers: {value}\nskills: on\n");
         assert_eq!(parse(&original).unwrap()["mcp_servers"], json!(null), "{original}");

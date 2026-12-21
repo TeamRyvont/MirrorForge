@@ -9,7 +9,7 @@ use serde_json::json;
 /// parse as empty mappings and should be editable by `yaml::set`.
 #[test]
 fn yaml_set_accepts_spaced_empty_braces_and_case_variant_nulls() {
-    let entry = json!({"command": "/opt/craft-anything-cli", "args": ["mcp"], "enabled": true});
+    let entry = json!({"command": "/opt/mirrorforge-cli", "args": ["mcp"], "enabled": true});
     for (label, text) in [
         ("spaced braces", "model: big\nmcp_servers: { }\n"),
         ("spaced braces with comment", "model: big\nmcp_servers: {   } # empty for now\n"),
@@ -33,8 +33,8 @@ fn yaml_set_accepts_spaced_empty_braces_and_case_variant_nulls() {
 /// so `set` and `remove` succeed while leaving sibling lines byte-for-byte untouched.
 #[test]
 fn one_line_flow_siblings_and_entries_preserve_siblings_verbatim() {
-    let entry = json!({"command": "/opt/craft-anything-cli", "args": ["mcp"], "enabled": true});
-    let updated_entry = json!({"command": "/new/craft-anything-cli", "args": ["mcp"], "enabled": true});
+    let entry = json!({"command": "/opt/mirrorforge-cli", "args": ["mcp"], "enabled": true});
+    let updated_entry = json!({"command": "/new/mirrorforge-cli", "args": ["mcp"], "enabled": true});
 
     for (label, initial, sibling_line) in [
         ("one-line flow sibling", "model: big\nmcp_servers:\n  other: {command: npx, args: [\"a\"]}\n", "  other: {command: npx, args: [\"a\"]}\n"),
@@ -87,11 +87,11 @@ fn one_line_flow_siblings_and_entries_preserve_siblings_verbatim() {
 /// must be refused with an actionable manual-edit error instead of guessing boundaries.
 #[test]
 fn yaml_refuses_flow_children_without_guessing_boundaries() {
-    let entry = json!({"command": "/new/craft-anything-cli", "args": ["mcp"], "enabled": true});
+    let entry = json!({"command": "/new/mirrorforge-cli", "args": ["mcp"], "enabled": true});
     let cases = [
         (
             "multiline flow child",
-            "model: big\nmcp_servers:\n  craft-anything: {\n    command: \"/old/craft-anything-cli\",\n    args: [\"mcp\"]\n  }\n  other:\n    command: npx\n",
+            "model: big\nmcp_servers:\n  craft-anything: {\n    command: \"/old/mirrorforge-cli\",\n    args: [\"mcp\"]\n  }\n  other:\n    command: npx\n",
         ),
         ("flow sibling before target", "mcp_servers:\n  other: {\n    command: \"npx\",\n    args: [\"a\"]\n  }\n  craft-anything:\n    command: old\n"),
         ("multiline flow sibling split after first field", "mcp_servers:\n  other: {command: npx,\n    args: [\"a\"]}\n  craft-anything:\n    command: old\n"),
@@ -126,7 +126,7 @@ fn yaml_refuses_flow_children_without_guessing_boundaries() {
 /// top-level server entry.
 #[test]
 fn next_line_flow_blocks_and_child_indent_flow_tokens_are_refused() {
-    let entry = json!({"command": "/new/craft-anything-cli", "args": ["mcp"], "enabled": true});
+    let entry = json!({"command": "/new/mirrorforge-cli", "args": ["mcp"], "enabled": true});
     let nested_trap = "mcp_servers:\n  other:\n    {\n      command: npx,\n  \"craft-anything\": {command: nested}\n    ,\n  \"enabled\": true\n    }\n  craft-anything:\n    command: actual\n";
     let cases = [
         ("empty-value sibling with next-line flow brace and child-indent trap", nested_trap),
@@ -162,11 +162,11 @@ fn next_line_flow_blocks_and_child_indent_flow_tokens_are_refused() {
     let hermes_dir = dir.path().join("hermes");
     std::fs::create_dir_all(&hermes_dir).unwrap();
     let cfg = hermes_dir.join("config.yaml");
-    let cli = dir.path().join("craft-anything-cli");
+    let cli = dir.path().join("mirrorforge-cli");
     std::fs::write(&cli, "").unwrap();
     let trap_owned = format!(
         "mcp_servers:\n  other:\n    {{\n      command: npx,\n  \"craft-anything\": {{command: nested}}\n    ,\n  \"enabled\": true\n    }}\n  craft-anything:\n    command: {}\n    args: [\"mcp\"]\n",
-        json!(cli.join("stale").join("craft-anything-cli"))
+        json!(cli.join("stale").join("mirrorforge-cli"))
     );
     std::fs::write(&cfg, &trap_owned).unwrap();
 
@@ -187,7 +187,7 @@ fn next_line_flow_blocks_and_child_indent_flow_tokens_are_refused() {
 /// removing `craft-anything` always preserves sibling entries like `other`.
 #[test]
 fn block_scalars_and_quoted_or_plain_braces_preserve_siblings() {
-    let entry = json!({"command": "/new/craft-anything-cli", "args": ["mcp"], "enabled": true});
+    let entry = json!({"command": "/new/mirrorforge-cli", "args": ["mcp"], "enabled": true});
     let cases = [
         (
             "multiline double-quoted brace",
@@ -244,7 +244,7 @@ fn hermes_setup_works_with_spaced_braces_and_refuses_multiline_flow_entry() {
 
     let mut host = Host::with_home(dir.path());
     host.env.insert("HERMES_HOME".into(), hermes_dir.display().to_string());
-    let cli = dir.path().join("craft-anything-cli");
+    let cli = dir.path().join("mirrorforge-cli");
     std::fs::write(&cli, "").unwrap();
     let cmd = vec![cli.display().to_string(), "mcp".into()];
 
@@ -265,7 +265,7 @@ fn hermes_setup_works_with_spaced_braces_and_refuses_multiline_flow_entry() {
     assert_eq!(std::fs::read_to_string(&cfg).unwrap(), one_line_sibling);
 
     // Rewrite our entry as multi-line flow alongside a sibling, then verify plan/uninstall refuse without altering the file.
-    let stale_cli = dir.path().join("old").join("craft-anything-cli");
+    let stale_cli = dir.path().join("old").join("mirrorforge-cli");
     let flow_cfg = format!(
         "model: big\nmcp_servers:\n  craft-anything: {{\n    command: {},\n    args: [\"mcp\"],\n    enabled: true\n  }}\n  other:\n    command: npx\n",
         json!(stale_cli)

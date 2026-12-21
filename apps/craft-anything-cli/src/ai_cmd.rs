@@ -497,7 +497,7 @@ pub fn ai(io: &mut Io<'_>, cli: &Cli, c: &AiCommand, f: Format) -> i32 {
         },
         AiCommand::Effort { name, level: None } => {
             let Some(b) = hub.backends().into_iter().find(|b| b.name == *name) else {
-                return fail(io, &ToolError::invalid(format!("No AI backend named {name:?}")).with_remediation("See `craft-anything-cli ai list`."), f);
+                return fail(io, &ToolError::invalid(format!("No AI backend named {name:?}")).with_remediation("See `mirrorforge-cli ai list`."), f);
             };
             let options = hub.options();
             match craft_anything_ai::effort_levels(&b) {
@@ -649,14 +649,14 @@ pub fn doctor_checks(context: &crate::Context) -> Vec<craft_anything_setup::Chec
     let hub = context.hub(engine);
     let results = hub.check_reachability();
     if results.is_empty() {
-        return vec![Check::new("ai", CheckStatus::Info, "No AI backend is set up (optional).").fix("Run `craft-anything-cli ai detect`, then `ai add`.")];
+        return vec![Check::new("ai", CheckStatus::Info, "No AI backend is set up (optional).").fix("Run `mirrorforge-cli ai detect`, then `ai add`.")];
     }
     results
         .into_iter()
         .map(|(name, r)| match r {
             Ok(ms) => Check::new(format!("ai:{name}"), CheckStatus::Ok, format!("{name} answered in {ms} ms.")),
             Err(why) => Check::new(format!("ai:{name}"), CheckStatus::Warn, format!("{name} isn't reachable: {why}"))
-                .fix(format!("Run `craft-anything-cli ai test {name}` for details.")),
+                .fix(format!("Run `mirrorforge-cli ai test {name}` for details.")),
         })
         .collect()
 }
