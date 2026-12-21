@@ -76,6 +76,7 @@ jobs:
           cp target/${{ matrix.target }}/release/craft-anything $app/Contents/MacOS/MirrorForge
           cp target/${{ matrix.target }}/release/craft-anything-cli $app/Contents/MacOS/
           cp assets/app-icon/craft-anything.icns $app/Contents/Resources/MirrorForge.icns
+          cp LICENSE-MIT LICENSE-APACHE NOTICE $app/Contents/Resources/
           version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
           cat > $app/Contents/Info.plist <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
