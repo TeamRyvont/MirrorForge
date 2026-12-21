@@ -27,13 +27,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Build
-        run: cargo build --release -p craft-anything
+        run: cargo build --release -p craft-anything -p craft-anything-cli
       - name: Package
         run: |
           set -e
           d=MirrorForge-linux-x86_64
           mkdir -p $d
           cp target/release/craft-anything $d/MirrorForge
+          cp target/release/craft-anything-cli $d/
           cp assets/app-icon/hicolor/256x256/apps/ai.storyteller.craft-anything.png $d/mirrorforge.png
           cp LICENSE-MIT LICENSE-APACHE NOTICE $d/
           cat > $d/mirrorforge.desktop <<'EOF'
@@ -65,7 +66,7 @@ jobs:
         with:
           key: ${{ matrix.target }}
       - name: Build
-        run: cargo build --release -p craft-anything --target ${{ matrix.target }}
+        run: cargo build --release -p craft-anything -p craft-anything-cli --target ${{ matrix.target }}
       - name: Package .app
         run: |
           set -e
@@ -73,6 +74,7 @@ jobs:
           app=MirrorForge.app
           mkdir -p $app/Contents/MacOS $app/Contents/Resources
           cp target/${{ matrix.target }}/release/craft-anything $app/Contents/MacOS/MirrorForge
+          cp target/${{ matrix.target }}/release/craft-anything-cli $app/Contents/MacOS/
           cp assets/app-icon/craft-anything.icns $app/Contents/Resources/MirrorForge.icns
           version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
           cat > $app/Contents/Info.plist <<EOF
@@ -107,12 +109,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Build
-        run: cargo build --release -p craft-anything
+        run: cargo build --release -p craft-anything -p craft-anything-cli
       - name: Package
         shell: pwsh
         run: |
           New-Item -ItemType Directory MirrorForge-windows-x86_64 | Out-Null
           Copy-Item target/release/craft-anything.exe MirrorForge-windows-x86_64/MirrorForge.exe
+          Copy-Item target/release/craft-anything-cli.exe MirrorForge-windows-x86_64/
           Copy-Item LICENSE-MIT, LICENSE-APACHE, NOTICE MirrorForge-windows-x86_64/
           Compress-Archive MirrorForge-windows-x86_64/* MirrorForge-windows-x86_64.zip
       - uses: actions/upload-artifact@v4

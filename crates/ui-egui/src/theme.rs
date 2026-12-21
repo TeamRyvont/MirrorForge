@@ -106,9 +106,9 @@ pub struct Tokens {
     pub radius_lg: f32,
 }
 
-/// The app colour: MirrorForge violet (#6d28d9). White on it passes WCAG AA; the brighter hover
-/// violet (#8b5cf6) is only for hover.
-pub const BRAND: Color32 = Color32::from_rgb(0x6d, 0x28, 0xd9);
+/// The app colour: a deep blue (#1659c4). White on it passes WCAG AA; the brighter hover blue
+/// (#2d81ff) is only for hover.
+pub const BRAND: Color32 = Color32::from_rgb(0x16, 0x59, 0xc4);
 
 pub const SEEN_IT: Color32 = Color32::from_rgb(0x3f, 0xb2, 0x7f);
 pub const WORKED_OUT: Color32 = Color32::from_rgb(0x5b, 0x8d, 0xef);
@@ -136,30 +136,30 @@ impl Tokens {
             // and controls its warm ink (#f2f1ee) laid over the background at 4-15%.
             ThemeKind::Studio => Tokens {
                 kind,
-                chrome: Color32::from_rgb(0x0d, 0x0c, 0x16),
-                canvas: Color32::from_rgb(0x12, 0x11, 0x1d),
-                card: Color32::from_rgb(0x1a, 0x19, 0x28),
-                card_border: Color32::from_rgb(0x34, 0x31, 0x4c),
-                raised: Color32::from_rgb(0x22, 0x20, 0x33),
-                field: Color32::from_rgb(0x20, 0x1e, 0x30),
+                chrome: Color32::from_rgb(0x08, 0x08, 0x0a),
+                canvas: Color32::from_rgb(0x0b, 0x0b, 0x0d),
+                card: Color32::from_rgb(0x15, 0x15, 0x17),
+                card_border: Color32::from_rgb(0x2a, 0x2a, 0x2d),
+                raised: Color32::from_rgb(0x1c, 0x1c, 0x1f),
+                field: Color32::from_rgb(0x1a, 0x1a, 0x1d),
                 field_border: Color32::from_rgb(0x6c, 0x6c, 0x6c),
-                hover: Color32::from_rgb(0x2b, 0x28, 0x42),
-                pressed: Color32::from_rgb(0x35, 0x31, 0x50),
+                hover: Color32::from_rgb(0x24, 0x24, 0x27),
+                pressed: Color32::from_rgb(0x2e, 0x2e, 0x32),
                 text: Color32::from_rgb(0xf2, 0xf1, 0xee),
                 text_dim: Color32::from_rgb(0xb3, 0xb3, 0xb2),
                 text_faint: Color32::from_rgb(0x8d, 0x8d, 0x8d),
                 icon: Color32::from_rgb(0xa8, 0xa8, 0xa6),
                 accent: BRAND,
-                accent_hover: Color32::from_rgb(0x8b, 0x5c, 0xf6),
-                accent_ink: Color32::from_rgb(0xc4, 0xb5, 0xfd),
-                accent_soft: Color32::from_rgba_unmultiplied(0x8b, 0x5c, 0xf6, 48),
+                accent_hover: Color32::from_rgb(0x2d, 0x81, 0xff),
+                accent_ink: Color32::from_rgb(0x74, 0xaa, 0xff),
+                accent_soft: Color32::from_rgba_unmultiplied(0x2d, 0x81, 0xff, 40),
                 on_accent: Color32::WHITE,
-                separator: Color32::from_rgb(0x25, 0x23, 0x36),
+                separator: Color32::from_rgb(0x1f, 0x1f, 0x22),
                 shadow: Color32::from_black_alpha(120),
                 danger: Color32::from_rgb(0xff, 0x62, 0x59),
                 warning: BEST_GUESS,
                 success: Color32::from_rgb(0x5b, 0xbf, 0x8f),
-                code_bg: Color32::from_rgb(0x06, 0x06, 0x07),
+                code_bg: Color32::from_rgb(0x00, 0x00, 0x00),
                 radius_sm: RADIUS_SM,
                 radius: RADIUS,
                 radius_lg: RADIUS_LG,
@@ -168,9 +168,9 @@ impl Tokens {
             // raised #faf9f7 for cards, ink #101014.
             ThemeKind::StudioLight => Tokens {
                 kind,
-                chrome: Color32::from_rgb(0xec, 0xea, 0xf7),
-                canvas: Color32::from_rgb(0xf5, 0xf4, 0xfb),
-                card: Color32::from_rgb(0xfd, 0xfc, 0xff),
+                chrome: Color32::from_rgb(0xe9, 0xe8, 0xe4),
+                canvas: Color32::from_rgb(0xf2, 0xf1, 0xee),
+                card: Color32::from_rgb(0xfa, 0xf9, 0xf7),
                 card_border: Color32::from_rgb(0xce, 0xcd, 0xcb),
                 raised: Color32::from_rgb(0xe9, 0xe8, 0xe4),
                 field: Color32::WHITE,
@@ -182,9 +182,9 @@ impl Tokens {
                 text_faint: Color32::from_rgb(0x5d, 0x5c, 0x5e),
                 icon: Color32::from_rgb(0x4f, 0x4f, 0x52),
                 accent: BRAND,
-                accent_hover: Color32::from_rgb(0x8b, 0x5c, 0xf6),
+                accent_hover: Color32::from_rgb(0x2d, 0x81, 0xff),
                 accent_ink: BRAND,
-                accent_soft: Color32::from_rgba_unmultiplied(0x8b, 0x5c, 0xf6, 30),
+                accent_soft: Color32::from_rgba_unmultiplied(0x2d, 0x81, 0xff, 28),
                 on_accent: Color32::WHITE,
                 separator: Color32::from_rgb(0xdb, 0xda, 0xd8),
                 shadow: Color32::from_black_alpha(20),
@@ -220,9 +220,9 @@ impl Tokens {
 }
 
 /// Corners: tags and segments, controls and fields, cards and dialogs. Rounded, but only just.
-const RADIUS_SM: f32 = 6.0;
-const RADIUS: f32 = 10.0;
-const RADIUS_LG: f32 = 14.0;
+const RADIUS_SM: f32 = 5.0;
+const RADIUS: f32 = 8.0;
+const RADIUS_LG: f32 = 10.0;
 
 fn tokens_id() -> egui::Id {
     egui::Id::unique("craft-anything-theme")

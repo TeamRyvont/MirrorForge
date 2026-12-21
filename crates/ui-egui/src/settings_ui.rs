@@ -286,8 +286,15 @@ fn page_height(ctx: &egui::Context) -> f32 {
 /// (egui leaves selectable labels out of Tab), for a report.
 fn about(ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
-    ui.label(theme::heading("MirrorForge", theme::SECTION));
-    ui.add_space(theme::space::XS);
+    ui.horizontal(|ui| {
+        ui.add(crate::app_icon(64.0));
+        ui.add_space(theme::space::MD);
+        ui.vertical(|ui| {
+            ui.label(theme::heading("MirrorForge", theme::SECTION).color(t.accent_ink));
+            ui.label(RichText::new(tr("Study any software, then forge your own.")).color(t.text_dim).size(theme::BODY));
+        });
+    });
+    ui.add_space(theme::space::MD);
     let version = format!("{} {}", tr("Version"), env!("CARGO_PKG_VERSION"));
     ui.horizontal(|ui| {
         ui.add(egui::Label::new(RichText::new(&version).color(t.text_dim).size(theme::BODY)).selectable(true));
@@ -295,6 +302,14 @@ fn about(ui: &mut Ui) {
             ui.ctx().copy_text(version.clone());
         }
     });
+    ui.add_space(theme::space::SM);
+    ui.label(RichText::new(tr("Published by Ryvont")).color(t.text).size(theme::BODY));
+    ui.hyperlink_to(tr("github.com/TeamRyvont/MirrorForge"), "https://github.com/TeamRyvont/MirrorForge");
+    ui.add_space(theme::space::MD);
+    ui.label(
+        RichText::new(tr("Based on Craft Anything by the ArtCraft Team and contributors. Licensed MIT OR Apache-2.0."))
+            .color(t.text_faint),
+    );
 }
 
 fn general(app: &mut CraftApp, ui: &mut Ui) {

@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-pub const APP: App = App::new("craft-anything", "Craft Anything", "Build and investigate apps", "storytold/craft-anything");
+pub const APP: App = App::new("mirrorforge", "MirrorForge", "Study any software, then forge your own", "TeamRyvont/MirrorForge");
 /// The version running, as the window and Home's notice name it.
 pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -28,7 +28,7 @@ fn release_check() -> (Result<Option<Release>, String>, bool) {
 }
 
 fn fetch_release() -> Result<Option<Release>, String> {
-    Http::new(concat!("Craft Anything/", env!("CARGO_PKG_VERSION")))
+    Http::new(concat!("MirrorForge/", env!("CARGO_PKG_VERSION")))
         .and_then(|http| craft_update::check_for_update(&APP, &http, VERSION).map_err(|error| error.to_string()))
 }
 
@@ -152,7 +152,7 @@ impl Updates {
             let install =
                 self_update::current(&APP).ok_or(tr("This installation is managed externally. Update it with its package manager or open Releases."))?;
             let platform = Platform::current().ok_or(tr("No installer is available for this platform."))?;
-            let http = Http::new(concat!("Craft Anything/", env!("CARGO_PKG_VERSION")))?;
+            let http = Http::new(concat!("MirrorForge/", env!("CARGO_PKG_VERSION")))?;
             let paths = Paths::for_app(&APP)?;
             self_update::prepare_update(&APP, &install, &release, platform, &http, &paths, &Stop::default(), &mut |_| {}, &stable_choice, Some(VERSION))
         });
