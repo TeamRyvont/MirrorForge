@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 380" width="1200" height="380" role="img" aria-label="MirrorForge by Ryvont: study any software, then forge your own">
+  <title>MirrorForge by Ryvont</title>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7c3aed"/>
+      <stop offset="1" stop-color="#06b6d4"/>
+    </linearGradient>
+    <linearGradient id="shine" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#f2f1ee"/>
+      <stop offset="0.42" stop-color="#f2f1ee"/>
+      <stop offset="0.5" stop-color="#9ec5ff"/>
+      <stop offset="0.58" stop-color="#f2f1ee"/>
+      <stop offset="1" stop-color="#f2f1ee"/>
+      <animateTransform attributeName="gradientTransform" type="translate" values="-1 0; 1 0; 1 0" keyTimes="0; 0.6; 1" dur="4.5s" repeatCount="indefinite"/>
+    </linearGradient>
+    <radialGradient id="glowA" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#7c3aed" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#7c3aed" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowB" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#06b6d4" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#06b6d4" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#ffffff" stroke-opacity="0.045" stroke-width="1"/>
+    </pattern>
+    <clipPath id="card"><rect width="1200" height="380" rx="28"/></clipPath>
+  </defs>
+
+  <style>
+    .glowA { animation: drift 9s ease-in-out infinite alternate; transform-origin: 250px 190px; }
+    .glowB { animation: drift 11s ease-in-out infinite alternate-reverse; transform-origin: 950px 190px; }
+    @keyframes drift { from { transform: translate(0,0) scale(1); } to { transform: translate(40px,-20px) scale(1.15); } }
+
+    .outline { animation: float 4s ease-in-out infinite; }
+    .solid { animation: float 4s ease-in-out -2s infinite; }
+    @keyframes float { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-14px); } }
+
+    .spark { transform-origin: center; transform-box: fill-box; animation: twinkle 2.4s ease-in-out infinite; }
+    @keyframes twinkle { 0%,100% { transform: scale(.75) rotate(0deg); opacity: .7; } 50% { transform: scale(1.15) rotate(45deg); opacity: 1; } }
+
+
+    .step rect { fill: #151517; stroke: #2a2a2d; }
+    .step text { fill: #8d8d8d; }
+    .s1 rect { animation: lit 8s infinite 1.5s; } .s1 text { animation: litText 8s infinite 1.5s; }
+    .s2 rect { animation: lit 8s infinite 3.5s; } .s2 text { animation: litText 8s infinite 3.5s; }
+    .s3 rect { animation: lit 8s infinite 5.5s; } .s3 text { animation: litText 8s infinite 5.5s; }
+    .s4 rect { animation: lit 8s infinite 7.5s; } .s4 text { animation: litText 8s infinite 7.5s; }
+    @keyframes lit { 0%,22% { fill: #10264d; stroke: #2d81ff; } 28%,100% { fill: #151517; stroke: #2a2a2d; } }
+    @keyframes litText { 0%,22% { fill: #ffffff; } 28%,100% { fill: #8d8d8d; } }
+    .arrow { fill: #3d3d40; }
+
+    text { font-family: "Segoe UI", "SF Pro Display", Inter, "Helvetica Neue", Arial, sans-serif; }
+  </style>
+
+  <g clip-path="url(#card)">
+    <rect width="1200" height="380" fill="#0b0b0d"/>
+    <rect width="1200" height="380" fill="url(#grid)"/>
+    <ellipse class="glowA" cx="250" cy="190" rx="300" ry="220" fill="url(#glowA)"/>
+    <ellipse class="glowB" cx="950" cy="190" rx="320" ry="220" fill="url(#glowB)"/>
+  </g>
+  <rect x="0.5" y="0.5" width="1199" height="379" rx="28" fill="none" stroke="#2a2a2d"/>
+
+  <!-- Logo: the 512-unit icon drawn at 0.42 scale -->
+  <g transform="translate(70 83) scale(0.42)">
+    <rect width="512" height="512" rx="112" fill="url(#tile)"/>
+    <g class="outline">
+      <polygon points="206,150 324,268 206,386 88,268" fill="none" stroke="#ffffff" stroke-opacity="0.6" stroke-width="28" stroke-linejoin="round"/>
+    </g>
+    <g class="solid">
+      <polygon points="306,150 424,268 306,386 188,268" fill="#ffffff"/>
+    </g>
+    <polygon class="spark" points="398,72 410.3,103.7 442,116 410.3,128.3 398,160 385.7,128.3 354,116 385.7,103.7" fill="#ffffff"/>
+  </g>
+
+  <g transform="translate(330 0)">
+    <g class="fade1">
+      <text x="0" y="150" font-size="76" font-weight="700" fill="url(#shine)" letter-spacing="-1">MirrorForge</text>
+    </g>
+    <g class="fade2">
+      <text x="2" y="198" font-size="26" fill="#b3b3b2">Study any software, then forge your own.</text>
+    </g>
+    <g class="fade3">
+      <rect x="0" y="222" width="128" height="34" rx="17" fill="#10264d" stroke="#2d81ff"/>
+      <text x="64" y="245" font-size="16" font-weight="600" fill="#74aaff" text-anchor="middle">by Ryvont</text>
+      <text x="146" y="245" font-size="16" fill="#8d8d8d">Windows · macOS · Linux</text>
+
+      <g transform="translate(0 280)">
+        <g class="step s1"><rect width="120" height="40" rx="10"/><text x="60" y="26" font-size="16" font-weight="600" text-anchor="middle">1  Study</text></g>
+        <polygon class="arrow" points="130,14 142,20 130,26"/>
+        <g class="step s2" transform="translate(152 0)"><rect width="120" height="40" rx="10"/><text x="60" y="26" font-size="16" font-weight="600" text-anchor="middle">2  Build</text></g>
+        <polygon class="arrow" points="282,14 294,20 282,26"/>
+        <g class="step s3" transform="translate(304 0)"><rect width="120" height="40" rx="10"/><text x="60" y="26" font-size="16" font-weight="600" text-anchor="middle">3  Check</text></g>
+        <polygon class="arrow" points="434,14 446,20 434,26"/>
+        <g class="step s4" transform="translate(456 0)"><rect width="120" height="40" rx="10"/><text x="60" y="26" font-size="16" font-weight="600" text-anchor="middle">4  Ready</text></g>
+      </g>
+    </g>
+  </g>
+</svg>

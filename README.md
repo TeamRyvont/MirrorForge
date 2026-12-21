@@ -1,11 +1,8 @@
 <p align="center">
-  <img src="assets/app-icon/hicolor/256x256/apps/ai.storyteller.craft-anything.png" width="140" height="140" alt="MirrorForge logo">
+  <img src="docs/mirrorforge/banner.svg" width="100%" alt="MirrorForge by Ryvont: study any software, then forge your own">
 </p>
 
-<h1 align="center">MirrorForge</h1>
-
 <p align="center">
-  <b>Study any software, then forge your own.</b><br>
   A desktop app by <b>Ryvont</b> that shows how websites, apps and games work, then builds your own version with AI.
 </p>
 
@@ -16,6 +13,7 @@
 </p>
 
 <p align="center">
+  <a href="#watch-it">Watch it</a> ·
   <a href="#features">Features</a> ·
   <a href="#screenshots">Screenshots</a> ·
   <a href="#download">Download</a> ·
@@ -23,8 +21,12 @@
   <a href="#build-from-source">Build from source</a>
 </p>
 
+## Watch it
+
 <p align="center">
-  <img src="docs/mirrorforge/01-make.jpg" alt="MirrorForge: the Make screen" width="100%">
+  <a href="docs/mirrorforge/mirrorforge-tour.mp4"><img src="docs/mirrorforge/mirrorforge-tour.gif" alt="MirrorForge tour: the Make screen, Just look inside, Settings and About" width="100%"></a>
+  <br>
+  <sub>Click the tour for the full-quality video.</sub>
 </p>
 
 ## Features
@@ -74,7 +76,7 @@
 | **Settings** | **About** |
 | <img src="docs/mirrorforge/03-settings.jpg" width="100%"> | <img src="docs/mirrorforge/04-about.jpg" width="100%"> |
 
-🎬 **Video tour:** [mirrorforge-tour.mp4](docs/mirrorforge/mirrorforge-tour.mp4)
+🎬 **Full video:** [mirrorforge-tour.mp4](docs/mirrorforge/mirrorforge-tour.mp4) (17 seconds, 1080p)
 
 ## Download
 
