@@ -38,7 +38,7 @@ fn report_launch_profile_error(error: &str) {
         || (cfg!(target_os = "linux") && ["DISPLAY", "WAYLAND_DISPLAY"].into_iter().any(|key| std::env::var_os(key).is_some_and(|v| !v.is_empty())));
     if refusal_dialog(build_flavor::COMPILED, desktop_session, cfg!(target_os = "macos")) {
         let _ = rfd::MessageDialog::new()
-            .set_title("Craft Anything Nightly")
+            .set_title("MirrorForge Nightly")
             .set_description(error)
             .set_level(rfd::MessageLevel::Error)
             .set_buttons(rfd::MessageButtons::Ok)
@@ -182,7 +182,7 @@ fn main() -> eframe::Result {
     }
     log::info!("engine and AI ready; opening the window");
 
-    let window_title = if is_nightly { "Craft Anything Nightly" } else { "Craft Anything" };
+    let window_title = if is_nightly { "MirrorForge Nightly" } else { "MirrorForge" };
     let app_id = if is_nightly { "ai.storyteller.craft-anything.nightly-v1" } else { "ai.storyteller.craft-anything" };
     let viewport = eframe::egui::ViewportBuilder::default()
         .with_title(window_title)
@@ -321,7 +321,7 @@ fn main() -> eframe::Result {
             let retry = String::new();
             let _ = rfd::MessageDialog::new()
                 .set_level(rfd::MessageLevel::Error)
-                .set_title("Craft Anything couldn't open its window")
+                .set_title("MirrorForge couldn't open its window")
                 .set_description(format!(
                     "{e}\n\n{}{retry} What happened is written to {}; please attach it if you report this.",
                     graphics_advice(&e.to_string()),

@@ -945,11 +945,11 @@ impl CraftApp {
         let said = match why {
             RendererSetAside::Failed => return,
             RendererSetAside::JustFailed => i18n::trf(
-                "The window couldn't open with {renderer}, the renderer chosen in Settings, so Craft Anything draws it as Automatic would until you choose another one in Settings › General and start Craft Anything again.",
+                "The window couldn't open with {renderer}, the renderer chosen in Settings, so MirrorForge draws it as Automatic would until you choose another one in Settings › General and start MirrorForge again.",
                 &[("renderer", &renderer)],
             ),
             RendererSetAside::NotRecorded => i18n::trf(
-                "Your choice of {renderer} in Settings was set aside at this start: Craft Anything couldn't save a note beside its settings, which it needs in case the window doesn't open. The window draws as Automatic would until that note can be saved.",
+                "Your choice of {renderer} in Settings was set aside at this start: MirrorForge couldn't save a note beside its settings, which it needs in case the window doesn't open. The window draws as Automatic would until that note can be saved.",
                 &[("renderer", &renderer)],
             ),
         };
@@ -2027,7 +2027,7 @@ impl CraftApp {
         if self.headless {
             return;
         }
-        let name = self.view.active_target().map(|t| format!("{} report.md", t.name)).unwrap_or_else(|| "Craft Anything report.md".into());
+        let name = self.view.active_target().map(|t| format!("{} report.md", t.name)).unwrap_or_else(|| "MirrorForge report.md".into());
         let engine = self.engine.clone();
         #[cfg(not(target_arch = "wasm32"))]
         self.jobs.spawn("Export report", true, move |_| {

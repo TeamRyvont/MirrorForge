@@ -105,9 +105,11 @@ fn welcome(app: &mut CraftApp, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
     ui.add(crate::app_icon(132.0));
     ui.add_space(theme::space::XL);
-    ui.label(theme::heading(tr("Craft Anything"), theme::TITLE));
+    ui.label(theme::heading(tr("MirrorForge"), theme::TITLE));
     ui.add_space(theme::space::SM);
-    ui.label(RichText::new(tr("Find out how any software works, then craft your own.")).size(theme::LEAD).color(t.text_dim));
+    ui.label(RichText::new(tr("Study any software, then forge your own.")).size(theme::LEAD).color(t.text_dim));
+    ui.add_space(theme::space::XS);
+    ui.label(RichText::new(tr("by Ryvont")).color(t.accent_ink));
     ui.add_space(theme::space::XXL);
     let width = ui.available_width();
     let card = 270.0;
@@ -307,7 +309,7 @@ fn limits(app: &mut CraftApp, ui: &mut Ui) {
                 Some(c) => limit_note(
                     ui,
                     crate::i18n::trf(
-                        "Craft Anything counts only builds it bills to an API key itself, so {builder}'s builds aren't counted against a spending limit.",
+                        "MirrorForge counts only builds it bills to an API key itself, so {builder}'s builds aren't counted against a spending limit.",
                         &[("builder", &c.name)],
                     ),
                 ),

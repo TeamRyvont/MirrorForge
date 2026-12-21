@@ -231,7 +231,7 @@ impl Updates {
                 .default_width(440.0)
                 .max_width((ctx.content_rect().width() - 32.0).max(160.0))
                 .show(ctx, |ui| {
-                    ui.label(format!("Craft Anything {VERSION}"));
+                    ui.label(format!("MirrorForge {VERSION}"));
                     ui.label(&self.message);
                     if !safe_to_install && self.release.is_some() {
                         ui.label(tr("Save your work and stop running tasks before installing an update."));
@@ -629,7 +629,7 @@ mod tests {
 
         harness.state_mut().updates.checked(Ok(Some(newer_release())));
         harness.run_steps(3);
-        harness.get_by_label_contains(&format!("Craft Anything 99.0.0 is available (you have {VERSION})"));
+        harness.get_by_label_contains(&format!("MirrorForge 99.0.0 is available (you have {VERSION})"));
         harness.get_by_label("Get it").click();
         harness.run_steps(3);
         assert!(harness.state().updates.open, "Get it opens the window that installs the release");

@@ -80,8 +80,33 @@ pub fn own_stack<'a>(kinds: &craft_anything_ai::rebuild::KindRegistry, d: &'a Ma
 
 /// The front door: make your own version of something, work on a project you already have, or
 /// just look inside something.
+/// MirrorForge's banner at the top of Make: the logo, the name and what it does, on a soft
+/// accent panel.
+fn brand_banner(ui: &mut Ui, w: f32) {
+    let t = Tokens::get(ui.ctx());
+    egui::Frame::new()
+        .fill(t.accent_soft)
+        .stroke(egui::Stroke::new(1.0, t.accent))
+        .corner_radius(t.r_lg())
+        .inner_margin(theme::pad::ROOMY)
+        .show(ui, |ui| {
+            ui.set_width((w - 50.0).max(0.0));
+            ui.horizontal(|ui| {
+                ui.add(crate::app_icon(52.0));
+                ui.add_space(theme::space::MD);
+                ui.vertical(|ui| {
+                    ui.label(theme::heading("MirrorForge", theme::SECTION).color(t.accent_ink));
+                    ui.label(RichText::new(tr("Study any software, then forge your own.")).size(theme::LEAD).color(t.text_dim));
+                    ui.label(RichText::new(tr("by Ryvont")).color(t.text_faint));
+                });
+            });
+        });
+    ui.add_space(theme::space::LG);
+}
+
 pub fn hero(app: &mut CraftApp, ui: &mut Ui, w: f32) {
     let t = Tokens::get(ui.ctx());
+    brand_banner(ui, w);
     let door = if app.state.make.look { 2 } else { usize::from(app.state.make.mine) };
     // The ways in, with Simple / Advanced at the row's end (it adds no height above Start), or
     // on a line of its own when the window is too narrow for both.
@@ -496,7 +521,7 @@ fn sign_in(app: &mut CraftApp, ui: &mut Ui, url: Option<&str>, from_request: boo
             let hint = tr(if saved {
                 "The window opens with the saved sign-in; what you leave when you close it replaces it. To use another account, sign out on the site there first."
             } else {
-                "A browser window opens: sign in there yourself, then close it. Craft Anything never sees your password. The sign-in is kept on this computer and used when this site is studied."
+                "A browser window opens: sign in there yourself, then close it. MirrorForge never sees your password. The sign-in is kept on this computer and used when this site is studied."
             });
             let free = app.creating.is_none();
             let busy = tr("Wait until the new project is made.");
@@ -547,7 +572,7 @@ fn look_inside(app: &mut CraftApp, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
     // The app's one setting (the title bar's switch), not this project's: said where it's chosen.
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new(tr("How closely may Craft Anything look at it?")).size(theme::BODY).color(t.text_dim));
+        ui.label(RichText::new(tr("How closely may MirrorForge look at it?")).size(theme::BODY).color(t.text_dim));
         ui.label(RichText::new(tr("For everything you make, like the switch in the title bar.")).size(theme::SMALL).color(t.text_faint));
     });
     ui.add_space(theme::space::SM);
@@ -556,13 +581,13 @@ fn look_inside(app: &mut CraftApp, ui: &mut Ui) {
         widgets::Tile {
             icon: "shield-check",
             label: "Clean room",
-            blurb: "Nothing inside it is read; Craft Anything works from what you can see. Your version gets its own art.",
+            blurb: "Nothing inside it is read; MirrorForge works from what you can see. Your version gets its own art.",
             on: !deep,
         },
         widgets::Tile {
             icon: "microscope",
             label: "Deep",
-            blurb: "Craft Anything reads its code and files with every tool it has. For your private use.",
+            blurb: "MirrorForge reads its code and files with every tool it has. For your private use.",
             on: deep,
         },
     ];

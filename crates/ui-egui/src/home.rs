@@ -79,7 +79,7 @@ fn update_notice(app: &mut CraftApp, ui: &mut Ui) {
         ui.horizontal(|ui| {
             icons::show(ui, "download", 20.0, t.accent);
             ui.add_space(theme::space::SM);
-            let said = crate::i18n::trf("Craft Anything {new} is available (you have {now}).", &[("new", &new), ("now", crate::updates::VERSION)]);
+            let said = crate::i18n::trf("MirrorForge {new} is available (you have {now}).", &[("new", &new), ("now", crate::updates::VERSION)]);
             ui.add(egui::Label::new(RichText::new(said).color(t.text)).wrap());
         });
         ui.add_space(theme::space::SM);
@@ -250,8 +250,16 @@ pub fn modals(app: &mut CraftApp, ctx: &egui::Context) {
                         Modal::PinDelete(root, id) => crate::pins::delete_modal(app, ui, root, *id, &mut close),
                         Modal::Requests => crate::requests_ui::list(app, ui, &mut close),
                         Modal::About => {
-                            ui.label(theme::heading("Craft Anything", theme::SECTION));
+                            ui.add(crate::app_icon(72.0));
+                            ui.add_space(theme::space::SM);
+                            ui.label(theme::heading("MirrorForge", theme::SECTION));
+                            ui.label(RichText::new(tr("Study any software, then forge your own.")).color(t.text_dim));
                             ui.label(RichText::new(format!("{} {}", tr("Version"), env!("CARGO_PKG_VERSION"))).color(t.text_dim));
+                            ui.label(RichText::new(tr("Published by Ryvont")).color(t.accent_ink));
+                            ui.label(
+                                RichText::new(tr("Based on Craft Anything by the ArtCraft Team and contributors (MIT OR Apache-2.0)."))
+                                    .color(t.text_faint),
+                            );
                             ui.add_space(theme::space::MD);
                             if widgets::primary(ui, "Close").clicked() {
                                 close = true;

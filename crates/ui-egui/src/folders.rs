@@ -134,7 +134,7 @@ fn choose(app: &mut CraftApp, choice: ExistingFiles) {
         let names = clash.join(", ");
         app.toast(
             trf(
-                "That folder already has {names}, where Craft Anything keeps its own files. Pick another folder, or move those out first.",
+                "That folder already has {names}, where MirrorForge keeps its own files. Pick another folder, or move those out first.",
                 &[("names", &names)],
             ),
             true,
@@ -163,7 +163,7 @@ pub fn existing_modal(app: &mut CraftApp, ui: &mut Ui, close: &mut bool) {
         widgets::Tile {
             icon: "code",
             label: "They're my app: edit them in place",
-            blurb: "The builder works on these files directly and keeps what works. Craft Anything adds a few records of its own beside them.",
+            blurb: "The builder works on these files directly and keeps what works. MirrorForge adds a few records of its own beside them.",
             on: current == Some(ExistingFiles::Edit),
         },
         widgets::Tile {

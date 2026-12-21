@@ -47,13 +47,14 @@ fn main() {
     }
     let mut res = winresource::WindowsResource::new();
     res.set_icon(build_channel::windows_icon_path(nightly))
-        .set("ProductName", if nightly { "CraftAnything Nightly" } else { "Craft Anything" })
+        .set("ProductName", if nightly { "MirrorForge Nightly" } else { "MirrorForge" })
         .set(
             "FileDescription",
-            if nightly { "Craft Anything Nightly: find out how any software works" } else { "Craft Anything: find out how any software works" },
+            if nightly { "MirrorForge Nightly: study any software, then forge your own" } else { "MirrorForge: study any software, then forge your own" },
         )
-        .set("LegalCopyright", "Copyright (c) the ArtCraft Team and the Craft Anything contributors. MIT OR Apache-2.0.")
-        .set("OriginalFilename", "craft-anything.exe")
+        .set("CompanyName", "Ryvont")
+        .set("LegalCopyright", "Copyright (c) Ryvont. Based on Craft Anything, copyright (c) the ArtCraft Team and the Craft Anything contributors. MIT OR Apache-2.0.")
+        .set("OriginalFilename", "MirrorForge.exe")
         .set("InternalName", "craft-anything");
     if nightly {
         // The Launcher verifies the PE ProductVersion against the exact feed identity, not FileVersion.
