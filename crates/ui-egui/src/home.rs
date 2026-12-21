@@ -257,7 +257,7 @@ pub fn modals(app: &mut CraftApp, ctx: &egui::Context) {
                             ui.label(RichText::new(format!("{} {}", tr("Version"), env!("CARGO_PKG_VERSION"))).color(t.text_dim));
                             ui.label(RichText::new(tr("Published by Ryvont")).color(t.accent_ink));
                             ui.label(
-                                RichText::new(tr("Based on Craft Anything by the ArtCraft Team and contributors (MIT OR Apache-2.0)."))
+                                RichText::new(tr("Licensed MIT OR Apache-2.0."))
                                     .color(t.text_faint),
                             );
                             ui.add_space(theme::space::MD);

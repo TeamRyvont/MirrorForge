@@ -307,7 +307,7 @@ fn about(ui: &mut Ui) {
     ui.hyperlink_to(tr("github.com/TeamRyvont/MirrorForge"), "https://github.com/TeamRyvont/MirrorForge");
     ui.add_space(theme::space::MD);
     ui.label(
-        RichText::new(tr("Based on Craft Anything by the ArtCraft Team and contributors. Licensed MIT OR Apache-2.0."))
+        RichText::new(tr("Licensed MIT OR Apache-2.0."))
             .color(t.text_faint),
     );
 }

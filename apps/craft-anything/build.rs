@@ -53,7 +53,7 @@ fn main() {
             if nightly { "MirrorForge Nightly: study any software, then forge your own" } else { "MirrorForge: study any software, then forge your own" },
         )
         .set("CompanyName", "Ryvont")
-        .set("LegalCopyright", "Copyright (c) Ryvont. Based on Craft Anything, copyright (c) the ArtCraft Team and the Craft Anything contributors. MIT OR Apache-2.0.")
+        .set("LegalCopyright", "Copyright (c) Ryvont. MIT OR Apache-2.0.")
         .set("OriginalFilename", "MirrorForge.exe")
         .set("InternalName", "craft-anything");
     if nightly {
