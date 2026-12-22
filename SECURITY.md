@@ -1,6 +1,6 @@
 # Security
 
-Craft Anything reads hostile files and runs other programs, so we take reports seriously.
+MirrorForge reads hostile files and runs other programs, so we take reports seriously.
 
 ## Reporting a vulnerability
 
